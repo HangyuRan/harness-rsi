@@ -99,7 +99,8 @@ async def run(args):
     if sandbox.dependency_error:
         result.update(status='dependency_error', error=sandbox.dependency_error)
     seconds_file = receipt.parent / 'actor-seconds.txt'
-    result['actor_seconds'] = float(seconds_file.read_text()) if seconds_file.is_file() else 0
+    if seconds_file.is_file():
+        result['actor_seconds'] = float(seconds_file.read_text())
     result['dependency_seconds'] = sandbox.dependency_seconds
     temporary = receipt.with_suffix('.tmp')
     temporary.write_text(json.dumps(result, indent=2, ensure_ascii=False) + '\n')

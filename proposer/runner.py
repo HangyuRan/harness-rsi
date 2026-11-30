@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT.parent / 'harness'))
-from validate import container_cli, ensure_image, mount, network_args, remove, validate
+from validate import container_cli, ensure_image, mount, network_args, remove, successful_scripts, validate, validation_scripts
 
 PROMPT = ROOT / 'bootstrap_prompt.md'
 
@@ -243,20 +243,34 @@ def validation_artifacts(run: Path):
     h = run / 'workspace/H0'
     reports = sorted((run / 'validation').glob('*/result.json'))
     matching = [p for p in reports if same_library(h, p.parent / 'h-snapshot')]
-    passed = [json.loads(path.read_text()) for path in matching]
-    passed = [item for item in passed if item.get('status') == 'passed' and item.get('preflight_exit_code') == 0]
-    has_scripts = any(p.is_file() for p in (h / 'capabilities').glob('*/scripts/**/*'))
-    return {'H0': (h / 'orchestrator.md').is_file() and (h / 'capabilities').is_dir(),
+    skills = h / 'capabilities'
+    coverage = {script: [] for script in validation_scripts(skills)}
+    preflight = False
+    for path in matching:
+        result = json.loads(path.read_text())
+        if result.get('status') != 'passed' or result.get('preflight_exit_code') != 0:
+            continue
+        preflight = True
+        log = path.with_name('executions.jsonl')
+        if result.get('execution_exit_code') != 0 or not log.is_file():
+            continue
+        for script in coverage.keys() & successful_scripts(log):
+            target = skills / script
+            if not target.is_file() or not target.resolve().is_relative_to(skills.resolve()):
+                continue
+            coverage[script].append(str(path.relative_to(run)))
+    return {'H0': (h / 'orchestrator.md').is_file() and skills.is_dir(),
             'bootstrap_report': (run / 'workspace/bootstrap_report.md').is_file(),
             'validation_reports': [str(p.relative_to(run)) for p in reports],
             'matching_validation_reports': [str(p.relative_to(run)) for p in matching],
-            'successful_preflight': bool(passed),
-            'script_validation': any(item.get('execution_exit_code') == 0 for item in passed) if has_scripts else None}
+            'successful_preflight': preflight, 'script_coverage': coverage,
+            'untested_scripts': [script for script, reports in coverage.items() if not reports],
+            'script_validation': all(coverage.values()) if coverage else None}
 
 
 def artifacts_passed(artifacts):
     return (all(artifacts[k] for k in ('H0', 'bootstrap_report', 'successful_preflight'))
-            and artifacts['script_validation'] is not False)
+            and all(artifacts['script_coverage'].values()) and artifacts['script_validation'] is not False)
 
 
 def verified_library(run: Path) -> bool:

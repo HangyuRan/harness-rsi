@@ -24,3 +24,26 @@ GPU 运行、正式 Qwen rollout、外部裁判请求和正式 Proposer 推理�
 python3.11 -m unittest discover -s tests
 python3.11 -m unittest discover -s actor/local_qwen38/portable_l1/tests -p test_scheduler.py
 ```
+
+## 正式实验前的三项回归验证
+
+2026-11-30，在两个全新的 CPU Podman 容器中使用实际 Actor 镜像，挂载同一份含两个脚本的合成 H。两个 fixture 均经真实 dependency preflight，均以 0 退出。用合成的 Proposer 完成收据调用正式入口使用的 `verified_library`，结果如下。
+
+| 实际执行的脚本 | 已验证 / 应验证 | Round 2 判定 |
+|---|---:|---|
+| 读取 Task Clock 的 `inspect-clock/scripts/probe.py` | 1 / 2 | 阻止，`untested_scripts` 列出 `materialize-output/scripts/transform.py` |
+| 读取 Task Clock，并运行 `transform.py`，将输出与期望文件逐字节比较 | 2 / 2 | 放行，两个脚本分别关联本次成功验证记录 |
+
+两个 fixture 都在容器内读取了 `/workspace/.runtime/task_clock.json`。时钟在 preflight 结束后分别 0.090 秒和 0.042 秒启动。两次读取均早于截止时间，`deadline_timestamp - start_timestamp` 都等于 `time_budget_seconds` 的 20 秒。另一项本地 shell 测试验证长于 fixture 预算的命令在公布的截止时间被终止。
+
+覆盖率测试还验证了同一版本 H 可以合并多次成功 fixture 的证据。旧版本的记录、单纯读取或导入脚本、子进程执行失败后被 shell 忽略，以及最终失败的 fixture 均不贡献成功覆盖。纯文档 Capability 只需通过依赖预检。
+
+重试测试使用真实 Claude Code 适配器和本地容器命令替身，强制终止 Worker 进程组。进程退出码为 -9，未产生最终计时文件。宿主时钟记录的 Actor 区间上界为 0.219 秒，Worker 总耗时为 0.946 秒，10 秒预算的下一次尝试获得 9 秒。另测 supervisor 恢复时已消耗 7199.25 / 7200 秒，自动和人工重试均未启动 Worker。启动前中断、旧记录中可识别的预检耗时，以及存活 Worker 持锁期间阻止重复派发，均通过回归。
+
+三个测试目录共 19 项通过（控制器与时钟 7 项、Proposer 验证 4 项、Actor 调度及评测汇总 8 项）。从仓库根目录使用以下命令复查，最后一条使用已安装 benchmark 依赖的 Python。
+
+```bash
+python3.11 -m unittest discover -s tests
+python3.11 -m unittest discover -s proposer/tests
+"${BENCHMARK_PYTHON}" -m unittest discover -s actor/local_qwen38/portable_l1/tests
+```

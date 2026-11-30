@@ -98,6 +98,14 @@ class ClaudeCodeAdapter(BaseAdapter):
                     'deadline_timestamp': start_timestamp + self.timeout if self.timeout else None,
                     'time_budget_seconds': self.timeout or None,
                 }
+                # Publish before spawning, outside the writable workspace. A killed
+                # worker may never reach the elapsed-time write in finally.
+                pending_clock = capture / 'actor-clock.json.tmp'
+                with pending_clock.open('w') as out:
+                    json.dump({**clock, 'start_monotonic': actor_started}, out)
+                    out.flush()
+                    os.fsync(out.fileno())
+                pending_clock.replace(capture / 'actor-clock.json')
                 proc = await asyncio.create_subprocess_exec(
                     *cmd, json.dumps(clock), stdout=stream, stderr=errors,
                 )
@@ -144,9 +152,9 @@ class ClaudeCodeAdapter(BaseAdapter):
             finally:
                 if actor_stopped is None:
                     actor_stopped = time.monotonic()
-                (capture / 'actor-seconds.txt').write_text(
-                    str(round(actor_stopped - actor_started, 3))
-                )
+                pending_seconds = capture / 'actor-seconds.txt.tmp'
+                pending_seconds.write_text(str(actor_stopped - actor_started))
+                pending_seconds.replace(capture / 'actor-seconds.txt')
 
             stdout_text = stream_path.read_text(errors='replace')
             stderr_text = stderr_path.read_text(errors='replace')

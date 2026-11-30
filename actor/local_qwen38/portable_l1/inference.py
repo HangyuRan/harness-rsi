@@ -165,8 +165,9 @@ def preflight(settings, config):
 
 
 class Backend(HistoricalBackend):
-    def __init__(self, settings, config, groups, key, env, session):
+    def __init__(self, settings, config, groups, key, env, session, run_lock_fd):
         self.settings, self.config, self.devices = settings, config, groups
+        self.run_lock_fd = run_lock_fd
         self.output, self.key, self.env, self.session = settings['output'], key, env, session
         self.logs = self.output / '_control' / session
         self.logs.mkdir(parents=True)
@@ -265,8 +266,10 @@ print('container_api_and_browser_passed')"""
                    '--port', str(self.config['base_port'] + gpu),
                    '--timeout', str(timeout), '--receipt', str(receipt)]
         with (directory / 'worker.log').open('w') as log:
+            # Keep replacement supervisors out while a worker survives its parent.
             proc = subprocess.Popen(command, env=env, cwd=ROOT, stdout=log,
-                                    stderr=subprocess.STDOUT, start_new_session=True)
+                                    stderr=subprocess.STDOUT, start_new_session=True,
+                                    pass_fds=(self.run_lock_fd,))
         return {'proc': proc, 'container': f'webpage_{name}_claude_code_{self.config["model"]}-{suffix}'}
 
 
@@ -295,7 +298,7 @@ def main():
         scratch_base.mkdir(parents=True, exist_ok=True)
         scratch = Path(tempfile.mkdtemp(prefix=f'v2w-{session}-', dir=scratch_base))
         env.update(V2W_NODE_TMP=str(scratch))
-        backend = Backend(settings, config, groups, key, env, session)
+        backend = Backend(settings, config, groups, key, env, session, run_lock_fd=lock.fileno())
         scheduler = None
         try:
             scheduler = Scheduler(backend, output, [p.name for p in projects], experiment, config, deadline)

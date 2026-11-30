@@ -1,11 +1,14 @@
 """CPU regression tests for multi-wave batches and held dependency failures."""
+import fcntl
 import json
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'level1'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from inference import Backend
 from scheduler import Scheduler
 
 
@@ -36,6 +39,12 @@ class FakeBackend:
 
     def cleanup_worker(self, handle, forced):
         pass
+
+
+class CrashedBackend(FakeBackend):
+    def start_worker(self, name, gpu, workspace, trace, receipt, directory, timeout):
+        self.calls.append((name, gpu, timeout))
+        return {'proc': Worker()}
 
 
 class TestScheduler(unittest.TestCase):
@@ -76,6 +85,100 @@ class TestScheduler(unittest.TestCase):
             attempts = scheduler.state['projects']['broken']['attempts']
             self.assertEqual([a['status'] for a in attempts], ['dependency_error', 'success'])
             self.assertTrue((Path(attempts[-1]['directory']) / 'previous-workspace').is_dir())
+
+    def test_crash_charges_only_actor_interval_and_rounds_remaining_budget_down(self):
+        backend = CrashedBackend()
+        with tempfile.TemporaryDirectory() as root:
+            scheduler = self.scheduler(root, ['task'], backend, self.fail)
+            scheduler.clock = lambda: 100
+            scheduler.begin('task', 0)
+            attempt = scheduler.state['projects']['task']['attempts'][0]
+            directory = Path(attempt['directory'])
+            # Setup occupied 60 seconds before the Docker exec was issued.
+            (directory / 'actor-clock.json').write_text(json.dumps(
+                {'start_timestamp': 1060, 'start_monotonic': 160}))
+            (directory / 'receipt.json').write_text('{"status":"infra_error","actor_seconds":0}')
+            scheduler.clock = lambda: 172.25
+            scheduler.finish('task', forced=True)
+            self.assertEqual(attempt['actor_seconds'], 12.25)
+            scheduler.begin('task', 0)
+            self.assertEqual(backend.calls[-1][2], 7187)
+
+    def test_restart_recovers_abandoned_attempt_and_does_not_grant_exhausted_retry(self):
+        backend = CrashedBackend()
+        with tempfile.TemporaryDirectory() as root:
+            scheduler = self.scheduler(root, ['task'], backend, self.fail)
+            scheduler.begin('task', 0)
+            directory = Path(scheduler.state['projects']['task']['attempts'][0]['directory'])
+            (directory / 'actor-clock.json').write_text('{"start_timestamp":1000,"start_monotonic":123}')
+            (directory / 'actor-seconds.txt').write_text('')  # Interrupted write from an older worker.
+            with patch('scheduler.time.time', return_value=8199.25):
+                resumed = self.scheduler(root, ['task'], backend, self.fail)
+            record = resumed.state['projects']['task']
+            self.assertEqual(record['attempts'][0]['actor_seconds'], 7199.25)
+            (Path(root) / '_control/retry-task').touch()
+            self.assertNotIn('task', resumed.pending())
+            resumed.begin('task', 0)
+            self.assertEqual(len(backend.calls), 1)
+            self.assertEqual(len(record['attempts']), 1)
+            self.assertFalse(resumed.persist()['all_finished'])
+
+    def test_legacy_attempt_with_stream_and_zero_charge_reduces_next_grant(self):
+        backend = CrashedBackend()
+        with tempfile.TemporaryDirectory() as root:
+            scheduler = self.scheduler(root, ['task'], backend, self.fail)
+            scheduler.begin('task', 0)
+            record = scheduler.state['projects']['task']
+            attempt = record['attempts'][0]
+            attempt.pop('timeout_seconds', None)
+            attempt.update(status='infra_error', elapsed_seconds=25.5, actor_seconds=0)
+            record['status'] = 'infra_error'
+            directory = Path(attempt['directory'])
+            (directory / 'actor-stream.jsonl').touch()
+            (directory / 'dependency-preflight.log').write_text('Exit code: 0\nElapsed: 20.0s\n')
+            scheduler.persist()
+            resumed = self.scheduler(root, ['task'], backend, self.fail)
+            resumed.begin('task', 0)
+            self.assertEqual(backend.calls[-1][2], 7194)
+
+    def test_interruption_before_host_clock_publication_preserves_full_budget(self):
+        backend = CrashedBackend()
+        with tempfile.TemporaryDirectory() as root:
+            scheduler = self.scheduler(root, ['task'], backend, self.fail)
+            scheduler.clock = lambda: 100
+            scheduler.begin('task', 0)
+            directory = Path(scheduler.state['projects']['task']['attempts'][0]['directory'])
+            (directory / 'actor-stream.jsonl').touch()
+            scheduler.clock = lambda: 160
+            scheduler.finish('task', forced=True)
+            scheduler.begin('task', 0)
+            self.assertEqual(backend.calls[-1][2], 7200)
+
+    def test_surviving_worker_holds_run_lock_until_it_exits(self):
+        with tempfile.TemporaryDirectory() as root:
+            directory = Path(root)
+            worker = directory / 'test-python'
+            worker.write_text('#!/bin/sh\nexec /bin/sleep 20\n')
+            worker.chmod(0o700)
+            lock_path = directory / 'lock'
+            with lock_path.open('a') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                backend = Backend({'output': directory, 'python': worker, 'datasets': directory},
+                                  {'gpu_count': 1, 'base_port': 31000, 'model': 'fixture'},
+                                  [], 'key', {}, 'test', run_lock_fd=lock.fileno())
+                proc = backend.start_worker('task', 0, directory, directory,
+                                            directory/'receipt.json', directory, 2)['proc']
+            try:
+                with lock_path.open('a') as new_supervisor:
+                    with self.assertRaises(BlockingIOError):
+                        fcntl.flock(new_supervisor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    proc.terminate()
+                    proc.wait(timeout=5)
+                    fcntl.flock(new_supervisor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            finally:
+                proc.kill()
+                proc.wait(timeout=5)
+                backend.pool.shutdown()
 
 
 if __name__ == '__main__':

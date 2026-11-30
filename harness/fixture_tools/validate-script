@@ -1,0 +1,62 @@
+#!/usr/bin/python3 -I
+"""Run an H script and record the scripts exercised by a successful child."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+TOOLS = Path(__file__).resolve().parent
+SKILLS = Path(os.environ['H_VALIDATION_SKILLS']).resolve()
+RECEIPT = Path(os.environ['H_VALIDATION_EXECUTIONS'])
+
+
+def main():
+    command = Path(sys.argv[0]).name
+    args = sys.argv[1:]
+    env = os.environ.copy()
+    direct = None
+    if command == 'validate-script':
+        if not args:
+            sys.exit('usage: validate-script <capability>/<program> [args ...]')
+        script = (SKILLS / args[0]).resolve(strict=True)
+        relative = script.relative_to(SKILLS)
+        if len(relative.parts) < 2 or not script.is_file():
+            sys.exit('expected a file inside a capability')
+        args[0] = str(script)
+        # Use the executable as packaged, including its chosen interpreter.
+        if not os.access(str(script), os.X_OK):
+            command = {'.py': 'python3', '.sh': 'bash', '.bash': 'bash', '.js': 'node',
+                       '.cjs': 'node', '.mjs': 'node'}.get(script.suffix)
+            if not command:
+                sys.exit('set the executable bit and a valid shebang for this program')
+        else:
+            command, *args = args
+        direct = relative.as_posix()
+
+    search = os.pathsep.join(p for p in os.get_exec_path() if Path(p).resolve() != TOOLS)
+    actual = shutil.which(command, path=search)
+    if not actual:
+        sys.exit('interpreter not found: ' + command)
+    with tempfile.TemporaryDirectory() as tmp:
+        if command in ('python', 'python3'):
+            env['H_VALIDATION_PROFILE'] = tmp
+            env['PYTHONPATH'] = os.pathsep.join(filter(None, (str(TOOLS / 'profile'), env.get('PYTHONPATH'))))
+        with subprocess.Popen([actual, *args], env=env) as child:
+            code = child.wait()
+        scripts = set([direct]) if direct else set()
+        # Only this interpreter's observations belong to its exit status.
+        observed = Path(tmp) / str(child.pid)
+        if observed.is_file():
+            scripts.update(json.loads(observed.read_text()))
+        if scripts:
+            entry = {'exit_code': code, 'scripts': sorted(scripts)}
+            with RECEIPT.open('a') as stream:
+                stream.write(json.dumps(entry) + '\n')
+        return code if code >= 0 else 128 - code
+
+
+if __name__ == '__main__':
+    sys.exit(main())

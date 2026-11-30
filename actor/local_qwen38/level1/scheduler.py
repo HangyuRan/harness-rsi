@@ -1,7 +1,7 @@
 """Bounded queue orchestration, independent of model serving and benchmark code."""
 import json
+import math
 import os
-import signal
 import time
 from collections import Counter
 from pathlib import Path
@@ -21,6 +21,78 @@ def atomic_json(path, data):
     tmp.replace(path)
 
 
+def read_receipt(path):
+    try:
+        data = json.loads(path.read_text())
+        return data if isinstance(data, dict) else {}
+    except (ValueError, OSError):
+        return {}
+
+
+def seconds(value):
+    try:
+        value = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return value if math.isfinite(value) and value >= 0 else None
+
+
+def preflight_duration(path):
+    try:
+        lines = path.read_text(errors='replace').splitlines()
+    except OSError:
+        return None
+    if lines and lines[-1].startswith('Elapsed: ') and lines[-1].endswith('s'):
+        return seconds(lines[-1][len('Elapsed: '):-1])
+    return None
+
+
+def account_actor_time(attempt, directory, receipt, limit, monotonic_end=None):
+    try:
+        measured = seconds((directory / 'actor-seconds.txt').read_text())
+    except OSError:
+        measured = None
+    if measured is not None:
+        return measured, 'actor-seconds.txt'
+    for record in (receipt, attempt):
+        reported = seconds(record.get('actor_seconds'))
+        if reported:
+            return reported, 'reported'
+
+    # Only the host writes this marker. The Actor can modify its workspace clock.
+    path = directory / 'actor-clock.json'
+    if path.exists():
+        clock = read_receipt(path)
+        if monotonic_end is None:  # Supervisor resumed, possibly on another node.
+            end, start = time.time(), seconds(clock.get('start_timestamp'))
+        else:
+            end, start = monotonic_end, seconds(clock.get('start_monotonic'))
+        if start is not None and end > start:
+            return min(limit, end - start), 'host_clock_upper_bound'
+        return limit, 'unreadable_host_clock'
+
+    # Legacy adapters opened the host stream before starting the Actor. Without
+    # a start timestamp the worker lifetime bounds its unmeasured Actor time.
+    if 'timeout_seconds' not in attempt and (directory / 'actor-stream.jsonl').exists():
+        elapsed = seconds(attempt.get('elapsed_seconds'))
+        preflight_log = directory / 'dependency-preflight.log'
+        preflight = seconds(receipt.get('dependency_seconds'))
+        if preflight is None:
+            preflight = preflight_duration(preflight_log)
+        if elapsed is not None:
+            # Legacy records rounded worker duration to 0.01s and preflight to 0.001s.
+            bound = elapsed + 0.005
+            if preflight is not None and preflight <= bound:
+                bound -= max(0, preflight - 0.0005)
+            return min(limit, bound), 'worker_elapsed_upper_bound'
+        if preflight is not None and preflight_log.is_file():
+            bound = time.time() - preflight_log.stat().st_mtime
+            if bound > 0:
+                return min(limit, bound), 'time_since_preflight_upper_bound'
+        return limit, 'unknown_actor_interval'
+    return 0, 'actor_not_started'
+
+
 class Scheduler:
     def __init__(self, backend, output, projects, experiment, config, deadline,
                  clock=time.monotonic, sleep=time.sleep):
@@ -37,11 +109,22 @@ class Scheduler:
             'projects': {p: {'status': 'pending', 'attempts': []} for p in projects}}
         if set(self.state['projects']) != set(projects):
             raise ValueError('Stored task set differs from the current dataset')
-        for record in self.state['projects'].values():
+        for name, record in self.state['projects'].items():
+            if record['status'] in TERMINAL:
+                continue
             if record['status'] == 'running':
                 record['status'] = 'interrupted'
                 record['attempts'][-1]['status'] = 'interrupted'
                 record['attempts'][-1]['reason'] = 'Previous supervisor disappeared'
+            available = config['task_timeout_seconds']
+            for attempt in record['attempts']:
+                if 'actor_seconds_source' not in attempt:
+                    directory = self.control/'attempts'/name/str(attempt['number'])
+                    used, source = account_actor_time(attempt, directory, read_receipt(directory/'receipt.json'),
+                                                      attempt.get('timeout_seconds', max(0, available)))
+                    attempt.update(actor_seconds=used, actor_seconds_source=source)
+                available -= attempt['actor_seconds']
+            self.check_budget(record)
         self.order = list(projects)
         self.workspaces = self.output / 'webpage' / 'claude_code' / config['model']
         self.released = any(r['attempts'] for r in self.state['projects'].values())
@@ -68,9 +151,18 @@ class Scheduler:
             self.stop_reason = reason
             # Signal handlers must not reenter atomic state-file writes.
 
+    def check_budget(self, record):
+        spent = math.fsum(attempt.get('actor_seconds', 0) for attempt in record['attempts'])
+        remaining = max(0, math.floor(self.config['task_timeout_seconds'] - spent))
+        if remaining == 0 and record['status'] not in TERMINAL:
+            record['retry_blocked_reason'] = 'Actor budget exhausted (less than one second remains)'
+        return remaining
+
     def pending(self):
         for name in self.order:
             r = self.state['projects'][name]
+            if r.get('retry_blocked_reason'):
+                continue
             if r['status'] in {'pending', 'interrupted'}:
                 yield name
             elif r['status'] in {'infra_error', 'dependency_error'}:
@@ -81,6 +173,9 @@ class Scheduler:
 
     def begin(self, name, gpu):
         r = self.state['projects'][name]
+        timeout = self.check_budget(r)
+        if not timeout:
+            return
         attempt = max((a['number'] for a in r['attempts']), default=0)+1
         directory = self.control/'attempts'/name/str(attempt)
         # A crash between mkdir and state persistence can leave an orphan directory.
@@ -100,18 +195,17 @@ class Scheduler:
         r['status'] = 'running'
         a = {'number': attempt, 'status': 'running', 'gpu': gpu,
              'started_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
-             'directory': str(directory)}
+             'directory': str(directory), 'timeout_seconds': timeout}
         r['attempts'].append(a)
         self.persist()  # Durable before spawning, including on supervisor failure.
         retry = self.control / f'retry-{name}'
         retry.unlink(missing_ok=True)
-        spent = sum(a.get('actor_seconds', 0) for a in r['attempts'])
-        timeout = max(1, self.config['task_timeout_seconds'] - int(spent))
         try:
             handle = self.backend.start_worker(name, gpu, workspace, trace, receipt, directory, timeout)
         except Exception as exc:
             r['status'] = a['status'] = 'infra_error'
             a['reason'] = str(exc)
+            a.update(actor_seconds=0, actor_seconds_source='worker_not_started')
             self.persist()
             return
         self.active[name] = {'handle': handle, 'gpu': gpu, 'receipt': receipt,
@@ -128,13 +222,8 @@ class Scheduler:
     def finish(self, name, forced=False):
         a = self.active.pop(name)
         r = self.state['projects'][name]
-        result = {}
-        if a['receipt'].exists():
-            try:
-                result = json.loads(a['receipt'].read_text())
-            except (ValueError, OSError):
-                pass
         self.backend.cleanup_worker(a['handle'], forced=forced)
+        result = read_receipt(a['receipt'])
         if a['reason'] == 'server_failure':
             status = 'infra_error'
         elif a['reason'] in {'allocation_deadline', 'signal', 'supervisor_failure'}:
@@ -158,16 +247,15 @@ class Scheduler:
                 status = 'infra_error'
                 result['error'] = 'Incomplete saved Actor artifacts: ' + ', '.join(str(p) for p in evidence if not p.is_file())
         r['status'] = status
-        actor_seconds = result.get('actor_seconds')
-        if actor_seconds is None:
-            seconds_path = directory / 'actor-seconds.txt'
-            actor_seconds = float(seconds_path.read_text()) if seconds_path.is_file() else 0
-        elapsed = round(self.clock() - a['started'], 2)
-        r['attempts'][-1].update(status=status, elapsed_seconds=elapsed,
-                                actor_seconds=actor_seconds,
-                                reason=a['reason'] or result.get('error'),
-                                upstream_status=result.get('status'),
-                                worker_exit_code=a['handle']['proc'].poll())
+        end = self.clock()
+        attempt = r['attempts'][-1]
+        attempt['elapsed_seconds'] = end - a['started']
+        used, source = account_actor_time(attempt, directory, result, a['timeout'], end)
+        attempt.update(status=status, actor_seconds=used, actor_seconds_source=source,
+                       reason=a['reason'] or result.get('error'),
+                       upstream_status=result.get('status'),
+                       worker_exit_code=a['handle']['proc'].poll())
+        self.check_budget(r)
         self.persist()
 
     def run(self):

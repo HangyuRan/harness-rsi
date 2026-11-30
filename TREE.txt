@@ -88,6 +88,12 @@ harness-rsi/
 │   ├── l1-workflow.json
 │   └── prepare.py
 ├── harness/
+│   ├── fixture_tools/
+│   │   ├── profile/
+│   │   │   └── sitecustomize.py
+│   │   ├── python
+│   │   ├── python3
+│   │   └── validate-script
 │   ├── contract.schema.json
 │   └── validate.py
 ├── proposer/
@@ -112,7 +118,8 @@ harness-rsi/
 │   ├── viewer.js
 │   └── watch_network.py
 ├── tests/
-│   └── test_pipeline.py
+│   ├── test_pipeline.py
+│   └── test_validation_clock.py
 ├── .gitattributes
 ├── .gitignore
 ├── README.md
@@ -123,4 +130,4 @@ harness-rsi/
 ├── pipeline.py
 └── rsi
 
-101 source files. The working checkout also has configs/site.local.json, a machine-specific untracked deployment profile.
+106 source files. The working checkout also has configs/site.local.json, a machine-specific untracked deployment profile.
