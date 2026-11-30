@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob: data:; base-uri 'none'; form-action 'none'">
+<meta name="review-format" content="v2w-bytepack-v2">
+<title>{task} · Rollout · 人工审阅</title>
+<style>
+  :root{color-scheme:light;--paper:#f6f7f4;--card:#fff;--ink:#1e2b2a;--muted:#52605e;--line:#dce4e0;--sea:#175f55;--soft:#eaf4f0;--orange:#85500b;--pale:#f9f0dc}
+  *{box-sizing:border-box}
+  body{margin:0;color:var(--ink);background:var(--paper);font:15px/1.6 system-ui,-apple-system,BlinkMacSystemFont,"Microsoft YaHei",sans-serif}
+  header{background:#153c36;color:#f3f9f6;padding:23px max(22px,calc((100vw - 1480px) / 2))}
+  header h1{font-size:clamp(23px,3vw,32px);margin:0;font-weight:680;letter-spacing:.015em}
+  header p{margin:4px 0 0;color:#d9eae3}
+  .shell{display:grid;grid-template-columns:242px minmax(0,1fr);max-width:1500px;margin:auto;gap:22px;padding:24px}
+  nav{align-self:start;position:sticky;top:15px;max-height:calc(100vh - 35px);overflow:auto}
+  nav button{display:flex;margin:0 0 7px;width:100%;justify-content:space-between;align-items:center;gap:8px;text-align:left;color:var(--ink);font-variant-numeric:tabular-nums}
+  nav button[aria-current="true"]{background:#dceee8;border-color:#8bb9ab}
+  main{min-width:0}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:0 0 15px}
+  .title-row,.tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
+  .tabs{display:flex;flex-wrap:wrap;gap:7px;border-bottom:1px solid var(--line);padding-bottom:12px;margin-bottom:14px}
+  button,input,select{font:inherit}
+  button,select,input{background:white;border:1px solid #bdccc6;border-radius:7px;color:var(--ink);padding:5px 10px}
+  button{cursor:pointer}
+  button:hover,button:focus-visible{border-color:var(--sea)}
+  button.primary,.tabs button[aria-pressed="true"]{background:var(--sea);color:white;border-color:var(--sea)}
+  button:disabled{opacity:.48;cursor:default}
+  h2,h3,p{margin:0 0 10px}
+  h2{font-size:23px} h3{font-size:17px}
+  .badge{white-space:nowrap;background:var(--pale);color:var(--orange);padding:0 6px;border-radius:5px;font-size:12px}
+  .badge.ok{background:var(--soft);color:var(--sea)}
+  .meta,.hint,small{color:var(--muted)}
+  .meta{display:flex;flex-wrap:wrap;column-gap:18px;row-gap:3px;font-variant-numeric:tabular-nums}
+  .preview-row,.gallery{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+  figure{margin:0;min-width:0}
+  figure img{width:100%;height:208px;object-fit:contain;background:#edf1ef;border:1px solid var(--line);border-radius:6px;cursor:zoom-in;display:block}
+  figcaption{overflow-wrap:anywhere;font-size:13px;color:var(--muted);margin-top:3px}
+  details{margin:7px 0;border:1px solid var(--line);border-radius:7px;padding:6px 10px}
+  summary{cursor:pointer;overflow-wrap:anywhere}
+  pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:70vh;overflow:auto;background:#f1f4f2;border-radius:6px;padding:9px 11px;font:13px/1.5 ui-monospace,SFMono-Regular,Consolas,"Microsoft YaHei",monospace}
+  code{overflow-wrap:anywhere}
+  .track{display:flex;gap:7px;font-size:13px;color:var(--muted);align-items:baseline;flex-wrap:wrap}
+  .event details{margin-bottom:8px}
+  .type{font-weight:650;display:inline-block;margin-right:8px;color:var(--sea)}
+  .filter{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+  .filter input{flex:1;min-width:145px}
+  .file{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:8px;border-bottom:1px solid var(--line);padding:6px 0}
+  .file-name{text-align:left;overflow-wrap:anywhere;background:none;border:0;padding:2px 0;color:var(--sea)}
+  .file:last-child{border:0}
+  dialog{border:1px solid var(--line);border-radius:11px;background:white;padding:15px;max-width:min(1100px,96vw);max-height:93vh;width:max-content}
+  dialog::backdrop{background:#102521a8}
+  dialog img,.tool-image{display:block;max-width:100%;max-height:76vh;object-fit:contain;margin:auto}
+  dialog pre{width:min(960px,84vw);min-height:120px}
+  #notice{min-height:1.5em;color:var(--muted)}
+  @media(max-width:800px){.shell{grid-template-columns:1fr;padding:12px;gap:12px}nav{position:static;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}nav button{margin:0}.preview-row,.gallery{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  @media(max-width:450px){.preview-row,.gallery{grid-template-columns:1fr}.card{padding:12px}.file{grid-template-columns:minmax(0,1fr) auto}.file small{display:none}}
+nav#task-nav{display:none}
+.shell{grid-template-columns:minmax(0,1fr);max-width:1380px}
+.comparison-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-bottom:12px}
+.comparison-grid img{height:min(57vh,510px)}
+#preview-body img.native-size{max-width:none;max-height:none;width:auto;margin:0}
+@media(max-width:680px){.comparison-grid{grid-template-columns:1fr}.comparison-grid img{height:360px}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Rollout 人工审阅</h1>
+  <p>{task} · Vision2Web L1</p>
+</header>
+<div class="shell">
+  <div class="card" id="pack-control" style="grid-column:1 / -1;margin:0">
+    <div class="tools">
+      <p id="pack-status" style="margin:0">保存 HTML 后用 Chrome 或 Chromium 打开。若当前是文件预览，请改为从磁盘直接打开。</p>
+      <label for="pack-input">选择本地 HTML <input id="pack-input" type="file" accept=".html,.htm"></label>
+    </div>
+  </div>
+  <nav id="task-nav" aria-label="题目"></nav>
+  <main aria-label="任务审阅">
+    <section id="task-header" class="card"><h2>{task}</h2></section>
+    <section id="task-panel" class="card"></section>
+    <p id="notice" aria-live="polite"></p>
+  </main>
+</div>
+<dialog id="file-preview" aria-label="文件预览">
+  <div class="tools"><strong id="preview-name"></strong><button id="preview-close" type="button">关闭</button></div>
+  <div id="preview-body"></div>
+</dialog>
+<script type="application/json" id="offline-index">

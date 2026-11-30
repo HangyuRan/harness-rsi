@@ -1,0 +1,26 @@
+# 本次整理的验证记录
+
+验证日期为 2026-11-30。所有检查在 CPU 节点完成。下面区分真实组件执行、本地替身及本次交付的验证边界。
+
+| 检查 | 证据 |
+|---|---|
+| Prompt、Schema 和任务顺序 | 与已有实跑 Prompt、上游官方 L1 Prompt、原始 Contract Schema 和 128 题 ID 文件做逐字节比较。前两批分别与 preliminary Round 1、Round 2 名单一致，全部 9 批无重叠。 |
+| 真实数据映射 | 统一 `prepare --batch 1` 从现有 `rsi-base.tar` 成功准备首批 8 题。官方 L1 的 saskatoon 也通过准备入口，含 desktop、tablet、mobile、resources 和原 workflow。 |
+| Actor 环境 | 在实际镜像中，对同一题分别运行无 H 和挂载 preliminary Bootstrap H 的 preflight。耗时 5.493 秒和 3.914 秒，均使用默认 Python，Pillow 13.0.0、NumPy 2.4.6。 |
+| Task Clock | 实际 Claude Code 连接本地脚本化 SSE 响应。首请求带用户级运行说明，Read 读出时钟，Bash 执行余时计算。20 秒预算下 Actor 计时 20.098 秒，测试容器随后移除。 |
+| 调度和作业保留 | 使用本地进程替身验证 11 个任务按 4 个槽位轮转、依赖错误保留作业与指定重试、子进程退出后主进程等待修复、作业报告成功后释放。模拟的 sbatch 在等待结束前写入 Job ID，退出码传递到控制器。 |
+| Bootstrap 隔离及 H 验证 | 八个本地合成任务经现有 staging 打包。独立容器中验证 Codex CLI 0.172.0、空 HOME、专用 CODEX_HOME 和只读输入。实际 `bootstrap-validate` 和独立验证入口均在 Actor 镜像中通过 preflight 和 fixture 脚本。标准 tier 的转发协议通过本地 HTTP 替身验证。修改已验证的 H 后，旧验证记录无法放行新 H。 |
+| L1 评测组件 | 通过只读检查和本地固定分数样例验证官方分析器与显式名单汇总。合成三题中一题得 75、一题有目录但无交付、一题没有工作区，原生分析集包含两个任务，固定名单汇总为 25/100。 |
+| 离线审阅 | 在真实 Podman 容器部署本地 fixture，用 Chromium 生成三视口页面截图。第二个 Chromium 通过 file:// 打开 HTML，浏览视口、轨迹、网络页签并下载 ZIP。另一个 fixture 故意以 19 退出，报告保留退出原因并正确标记静态预览。历史第二轮抽取一题，Token 汇总及 200 个工具调用与旧报告一致。 |
+| 统一入口 | 执行配置加载、各入口命令预览、任务顺序、阶段门槛、凭据分流和命令快照的测试。正式序列在 Round 1 失败、缺少终态报告或最终 H 缺少匹配验证时不能进入后续阶段。 |
+
+GPU 运行、正式 Qwen rollout、外部裁判请求和正式 Proposer 推理均留待审阅后运行。节点镜像归档是重现实验环境的首选。仓库提供了镜像构建源、实测版本清单及两个 Python 环境的版本参考。从新的 Debian 或软件包源重新构建可能得到不同的未固定间接依赖。
+
+从仓库根目录可重复执行下列轻量检查。组件的 Task Clock 集成测试需要实际镜像，使用方法见 [Actor 文档](actor/README.md)。
+
+```bash
+./rsi config
+./rsi --dry-run sequence
+python3.11 -m unittest discover -s tests
+python3.11 -m unittest discover -s actor/local_qwen38/portable_l1/tests -p test_scheduler.py
+```

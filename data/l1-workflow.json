@@ -1,0 +1,50 @@
+[
+  {
+    "depends_on": [],
+    "index": 0,
+    "summary": "desktop",
+    "resolution": {
+      "width": 1920,
+      "height": 1080
+    },
+    "content": [],
+    "prototype": {
+      "desktop": {
+        "fullpage": true,
+        "idx": 0
+      }
+    }
+  },
+  {
+    "depends_on": [],
+    "index": 1,
+    "summary": "tablet",
+    "resolution": {
+      "width": 1024,
+      "height": 768
+    },
+    "content": [],
+    "prototype": {
+      "tablet": {
+        "fullpage": true,
+        "idx": 0
+      }
+    }
+  },
+  {
+    "depends_on": [],
+    "index": 2,
+    "summary": "mobile",
+    "resolution": {
+      "width": 375,
+      "height": 812
+    },
+    "content": [],
+    "prototype": {
+      "mobile": {
+        "fullpage": true,
+        "idx": 0
+      }
+    }
+  }
+]

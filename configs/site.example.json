@@ -1,0 +1,28 @@
+{
+  "paths": {
+    "output_root": "../../harness-rsi-runs",
+    "vision2web_dataset": "../../assets/vision2web/datasets",
+    "webuniverse_source": "../../assets/webuniverse-evolution128-v2-20261126",
+    "model_dir": "../../assets/models/Qwen3.8-27B",
+    "benchmark_python": "../../runtime/benchmark/bin/python",
+    "vllm_python": "../../runtime/vllm/bin/python",
+    "vllm_key_file": "../../runtime/model.key",
+    "image_archive": "../../assets/vision2web-sandbox-arm64.tar",
+    "pip_cache": "../../runtime/h-pip-cache",
+    "codex_bin": "../../runtime/codex/bin",
+    "cpu_container_store": "/tmp/harness-rsi-{uid}"
+  },
+  "container": {
+    "engine": "podman",
+    "binary": "/usr/bin/podman",
+    "image": "localhost/vision2web-sandbox:arm64",
+    "actor_host": "10.0.2.2"
+  },
+  "slurm": {
+    "partition": "workq",
+    "account": "",
+    "qos": "",
+    "cpus": 288,
+    "memory": "0"
+  }
+}

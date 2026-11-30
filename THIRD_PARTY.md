@@ -1,0 +1,12 @@
+# Sources and licensing
+
+| Component | Provenance and redistribution information |
+|---|---|
+| Vision2Web code and benchmarks | The package under `actor/vision2web/`, package metadata, official prompts and analyzer come from the pinned Vision2Web checkout. Upstream's README specifies CC BY-NC-SA 4.0 and academic research use. Its package classifier says MIT. The pinned tree has no standalone LICENSE file. Both original statements are retained. See [source and commit](actor/SOURCES.md), [upstream README](actor/UPSTREAM-README.md) and [package metadata](actor/setup.py). |
+| Qwen Actor and L1 runner | The vLLM/Claude Code baseline, local scheduler, environment setup and evaluation wrapper come from the existing local_qwen38 experiment code. Subsequent preflight, timing and collection changes were integrated from the shared preliminary project. Pinned weight and dataset references are in the [downloader](actor/local_qwen38/portable_l1/download.py). External model and data retain their original terms. |
+| WebUniverse | The frozen task order and mapping are from the preliminary project's webuniverse-evolution128-v2-20261126 selection. The input archive, reference images, website assets and upstream tests remain with the external dataset. See [input layout](data/README.md). |
+| Bootstrap and H | The Bootstrap prompt is the supplied research prompt. The contract schema comes from the project's original Capability Contract v1. Staging, the Codex runner, standard-tier forwarding and container validation were adapted from the working Bootstrap experiment. No prior capability library is bundled as an experimental input. |
+| Review | The report logic, network recorder, viewer and capture workflow come from the preliminary task reviews. The browser capture utility is the self-contained copy of the earlier Bootstrap-generated capture script used for review. It is installed only on the review side. |
+| External tools | Slurm, Podman/Docker, Playwright, Chromium, Codex CLI, Claude Code, vLLM, Python/npm packages and GPU/model assets are external dependencies. This source archive does not redistribute their binaries or the sandbox image. |
+
+A license for newly authored project code has not been selected. Public release requires the project owners to select its terms and clarify upstream redistribution conditions. Existing copyright and attribution in the vendored source are preserved.

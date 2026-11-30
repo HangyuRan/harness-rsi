@@ -1,0 +1,2 @@
+#!/bin/sh
+exec "${RSI_PYTHON:-python3.11}" "$(dirname "$0")/pipeline.py" "$@"

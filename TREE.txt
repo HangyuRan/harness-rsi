@@ -1,0 +1,126 @@
+harness-rsi/
+├── actor/
+│   ├── local_qwen38/
+│   │   ├── level1/
+│   │   │   ├── evaluation/
+│   │   │   │   ├── evaluate.py
+│   │   │   │   └── openai_adapter.py
+│   │   │   ├── inference_20.txt
+│   │   │   ├── inference_50.txt
+│   │   │   ├── runner.py
+│   │   │   ├── scheduler.py
+│   │   │   └── test_50.txt
+│   │   └── portable_l1/
+│   │       ├── bin/
+│   │       │   └── docker
+│   │       ├── tests/
+│   │       │   ├── sse_fixture.py
+│   │       │   ├── test_eval_aggregation.py
+│   │       │   ├── test_scheduler.py
+│   │       │   └── test_task_clock_cpu.py
+│   │       ├── Dockerfile
+│   │       ├── _env.sh
+│   │       ├── baseline-environment-benchmark.txt
+│   │       ├── baseline-environment-vllm.txt
+│   │       ├── batch.sh
+│   │       ├── common.py
+│   │       ├── config.json
+│   │       ├── download.py
+│   │       ├── evaluate.py
+│   │       ├── evaluate.sh
+│   │       ├── h_dependencies.py
+│   │       ├── image-versions.json
+│   │       ├── inference.py
+│   │       ├── launch.sh
+│   │       ├── preflight.py
+│   │       ├── preflight.sh
+│   │       ├── requirements-benchmark.txt
+│   │       ├── requirements-vllm.txt
+│   │       ├── runtime-claude.md
+│   │       ├── serve.sh
+│   │       ├── setup.sh
+│   │       ├── submit.sh
+│   │       └── worker.py
+│   ├── vision2web/
+│   │   ├── analyze/
+│   │   │   ├── __init__.py
+│   │   │   └── analyzer.py
+│   │   ├── core/
+│   │   │   ├── __init__.py
+│   │   │   ├── config.py
+│   │   │   ├── constants.py
+│   │   │   ├── dataset.py
+│   │   │   ├── logger.py
+│   │   │   ├── sandbox.py
+│   │   │   └── utils.py
+│   │   ├── evaluation/
+│   │   │   ├── __init__.py
+│   │   │   ├── engine.py
+│   │   │   ├── functional_tester.py
+│   │   │   ├── prompts.py
+│   │   │   └── visual_scorer.py
+│   │   ├── inference/
+│   │   │   ├── adapters/
+│   │   │   │   ├── __init__.py
+│   │   │   │   ├── base.py
+│   │   │   │   ├── claude_code.py
+│   │   │   │   ├── codex.py
+│   │   │   │   ├── gemini_cli.py
+│   │   │   │   └── openhands.py
+│   │   │   ├── __init__.py
+│   │   │   ├── engine.py
+│   │   │   └── prompts.py
+│   │   ├── __init__.py
+│   │   └── cli.py
+│   ├── README.md
+│   ├── SOURCES.md
+│   ├── UPSTREAM-README.md
+│   └── setup.py
+├── configs/
+│   ├── tasks/
+│   │   └── vision2web-l1-100.txt
+│   ├── experiment.json
+│   └── site.example.json
+├── data/
+│   ├── README.md
+│   ├── __init__.py
+│   ├── evolution-order.txt
+│   ├── l1-workflow.json
+│   └── prepare.py
+├── harness/
+│   ├── contract.schema.json
+│   └── validate.py
+├── proposer/
+│   ├── bin/
+│   │   ├── bootstrap-validate
+│   │   └── standard_responses.py
+│   ├── tests/
+│   │   └── test_validation.py
+│   ├── bootstrap_prompt.md
+│   ├── inputs.md
+│   ├── runner.py
+│   └── stage_inputs.py
+├── review/
+│   ├── README.md
+│   ├── __init__.py
+│   ├── activity.py
+│   ├── capture_browser.py
+│   ├── capture_site.py
+│   ├── export.py
+│   ├── report.py
+│   ├── viewer.html
+│   ├── viewer.js
+│   └── watch_network.py
+├── tests/
+│   └── test_pipeline.py
+├── .gitattributes
+├── .gitignore
+├── README.md
+├── SOURCE_VERSION
+├── THIRD_PARTY.md
+├── TREE.txt
+├── VALIDATION.md
+├── pipeline.py
+└── rsi
+
+101 source files. The working checkout also has configs/site.local.json, a machine-specific untracked deployment profile.
