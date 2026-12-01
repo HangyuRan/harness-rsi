@@ -1,6 +1,6 @@
 # Harness RSI
 
-这个仓库把已运行过的 Vision2Web L1、WebUniverse-Env、Claude Code Actor 和独立 Codex Bootstrap Proposer 接到同一个入口。正式流程依次运行无 H 的 Round 1、根据该轮真实经验初始化 H0、挂载 H0 的 Round 2。两轮各 8 题。第二轮结束后导出两轮的逐题审阅文件。
+这个仓库提供 Vision2Web L1、WebUniverse-Env、Claude Code Actor 以及独立 Codex Proposer 的实验入口。`sequence` 依次运行无 H 的 Round 1、Bootstrap 和使用 H0 的 Round 2，并导出两轮的逐题审阅文件。从 Round 2 起，可单独调用 `evolve`，用本轮实际挂载的 H、本轮经验和历史正式经验生成下一版 H。
 
 ```bash
 ./rsi config
@@ -20,7 +20,7 @@
 | [actor/local_qwen38/level1/](actor/local_qwen38/level1/) | 队列、分配及重试、已有 L1 名单、历史评测包装 |
 | [actor/local_qwen38/portable_l1/](actor/local_qwen38/portable_l1/) | Dockerfile、依赖、vLLM、Slurm、单题容器、preflight、用户级说明和工作区采集 |
 | [harness/](harness/) | Capability Contract Schema、用实际 Actor 镜像准备 H 并执行指定接口样例 |
-| [proposer/](proposer/) | Bootstrap Prompt、原始经验打包、单独的 Codex 容器和 session、验证请求及结果归档 |
+| [proposer/](proposer/) | Bootstrap 和 Evolution 的固定 Prompt、完整经验与历史索引、独立 Codex Runner、验证请求及产物归档 |
 | [review/](review/) | 原始工具记录、能力与网络活动、用量、退出原因、部署截图、单题离线 HTML 与内嵌 ZIP |
 | [tests/](tests/) | 不提交作业的统一入口回归测试。组件测试也随相应源码提供 |
 
@@ -90,6 +90,10 @@ Proposer 使用 `gpt-6.2-sol`、high reasoning、标准服务层、CPU 和 7200 
 | 同一容器内实际运行接口样例 | `./rsi validate-h --h /path/to/H --fixture /path/to/fixtures --script check.sh --output /path/to/new-check` |
 | 逐题离线审阅 | `./rsi review --batch 1`、`./rsi review --batch 2` 或 `./rsi review --vision2web` |
 | 顺序执行正式前三个阶段 | `./rsi sequence` |
+| 预览 Evolution 命令和数据来源 | `./rsi --dry-run evolve --round 2` |
+| 准备首次 Evolution 的真实输入、工作区和启动记录 | `./rsi evolve --round 2 --prepare-only` |
+| 审阅通过后启动独立 Evolution Proposer | `./rsi evolve --round 2` |
+| 后续 Actor 使用上一轮已验证的 Evolution 输出 | `./rsi round --batch 3 --h @evolution` |
 
 `sequence` 等待第一轮任务结束且原始产物已落盘，再提供八道题的原始经验给 Proposer。只有完成回执、生成的 H0、报告以及与最终 H0 对应的验证记录均存在，才进入第二轮。默认在第二轮后导出两轮 HTML，见 `review.after_sequence`。在其他批次上实验由调用方指定 H。WebUniverse 演化数据只用于开发和经验采集，官方裁判入口仅接受 Vision2Web 结果。
 
@@ -116,6 +120,22 @@ Proposer 使用独立容器、空的 HOME、独立 CODEX_HOME 和新 session。�
 
 Proposer 可通过 `bootstrap-validate` 将自己编写的 fixture 送入新的 Actor 验证容器，复用单题 preflight 后执行。实际测试覆盖哪些入口和样例，请结合该次报告及 `validation/` 下的日志判断。费用仅在 API 返回时记录。
 
+## Evolution 工作区与交接
+
+`./rsi evolve --round N` 中，N 是最新的经验轮次。先加 `--prepare-only`，即可在 CPU 节点准备可供审阅的目录，无须提供 API Key。正式启动前，在调用环境中设置和 Bootstrap 相同的独立凭据变量 `BOOTSTRAP_OPENAI_API_KEY`。普通启动会使用已准备的工作区、Prompt、推理配置和启动命令。两种模式共用 Codex CLI 隔离、Responses API 转发及验证机制。Evolution 的唯一指令文档是通过标准输入传入的 [evolution_prompt.md](proposer/evolution_prompt.md)。
+
+在实验输出根目录下，`evolution/round-NN/` 管理这一版本。以 N=2 为例，`inputs/current_h` 取自 `round-02/h-used`，`inputs/new_experience` 含完整 E2；`inputs/memory` 含 E1 和 Bootstrap Report。下一次则将 E2 和第一次 Evolution Report 加入历史。经验目录内的 `index.json` 按实际运行次序列出任务，路径相对于索引所在目录。`run-record.json` 保留原始收据中的宿主机路径。经验文件在同一文件系统上优先通过硬链接复用；容器对输入只有读权限。
+
+| 容器路径 | 用途 |
+|---|---|
+| `/inputs`（只读） | Contract Schema、current_h、new_experience 和 memory。执行验证容器也能读取同一目录。 |
+| `/work`（可写） | 宿主机 `run/workspace`。H 是当前实际 H 的独立可编辑副本；analysis 和 validation 分别存放分析与 fixture。Proposer 运行后在此写 evolution_report.md。 |
+| `/validation`（只读）、`/bootstrap-requests`（可写） | 宿主机 `run/validation`、`run/runtime/requests`。通过已有 `bootstrap-validate` 请求对当前 `/work/H` 的依赖和执行验证。 |
+| `/bootstrap/bin`、`/bootstrap/codex-bin` 中的程序（只读） | 固定的验证工具、转发器及选定的独立 Codex 可执行文件。 |
+| `/codex-home`、`/home/proposer` | 此次运行独占的 CODEX_HOME 和临时 HOME。 |
+
+审阅 `sources.json` 可核对输入来源和版本；`run/launch.json` 逐项列出实际 bind 源路径、目标和权限，并记录容器创建命令、Codex 命令及 Prompt 路径。下一轮通过 `@evolution` 取上一次的 `run/workspace/H` 前，入口会核对完成回执、报告、最终快照和每个脚本的成功覆盖。具体的新样例和历史回归用例由 Proposer 选择，在 CPU fixture 中执行，结果保存在对应轮次的 `run/validation/`。
+
 ## 文件审阅与评测
 
 设 `R = paths.output_root/<experiment>`。配置快照和命令都保存在仓库外的这次运行目录。
@@ -132,6 +152,8 @@ Proposer 可通过 `bootstrap-validate` 将自己编写的 fixture 送入新的 
 | 离线 HTML 与三视口截图 | `round-NN/review/review-by-task/<id>.html`、`round-NN/review/review-captures/<id>/` |
 | Bootstrap 输入、轨迹和配置 | `bootstrap/inputs/`、`bootstrap/run/{bootstrap_prompt.md,config.json,trajectory.jsonl,native-session/,run-result.json}` |
 | 新 H0、报告与验证记录 | `bootstrap/run/workspace/{H0/,bootstrap_report.md}`、`bootstrap/run/validation/` |
+| Evolution 输入与索引 | `evolution/round-NN/{sources.json,inputs/new_experience/index.json,inputs/memory/index.json}` |
+| Evolution 启动及归档 | `evolution/round-NN/run/{config.json,launch.json,evolution_prompt.md,trajectory.jsonl,run-result.json,workspace/H/,workspace/evolution_report.md,validation/}` |
 | 官方数据推理与评测 | `vision2web-l1/results/`、`vision2web-l1/evaluation-<profile>/` |
 
 每个 HTML 可单独拷到本机打开，包含题面、参考图、轨迹、产物和可下载的逐题 ZIP。审阅截图在独立容器中运行交付的 `start.sh` 并访问 localhost，视口为 1920×1080、1024×768 和 375×812。页面分别标明重新部署的截图、静态预览和 Actor 自制截图。外部网络报告把工具参数中的 URL、DNS 查询和观察到的连接分开记录，HTTPS 流量通常只能确认目标，不能据此恢复完整浏览路径。
@@ -142,7 +164,8 @@ Proposer 可通过 `bootstrap-validate` 将自己编写的 fixture 送入新的 
 
 ```bash
 python3.11 -m unittest discover -s tests
+python3.11 -m unittest discover -s proposer/tests
 ./rsi --dry-run sequence
 ```
 
-这次整理的 CPU 验证和适用范围见 [验证记录](VALIDATION.md)。原有项目、数据与本仓代码的来源及许可信息见 [THIRD_PARTY.md](THIRD_PARTY.md)。当前交付范围截至 Round 2。Evolution、候选选择和新奖励评估方法由后续研究决定。
+CPU 验证及适用范围见 [验证记录](VALIDATION.md)。原有项目、数据与本仓代码的来源及许可信息见 [THIRD_PARTY.md](THIRD_PARTY.md)。

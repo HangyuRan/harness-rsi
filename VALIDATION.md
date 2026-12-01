@@ -47,3 +47,17 @@ python3.11 -m unittest discover -s tests
 python3.11 -m unittest discover -s proposer/tests
 "${BENCHMARK_PYTHON}" -m unittest discover -s actor/local_qwen38/portable_l1/tests
 ```
+
+## Evolution 工作区与版本交接
+
+2026-12-01，控制器与时钟测试 10 项、Proposer 与经验打包测试 10 项通过。测试使用本地小样例，覆盖不同规模的批次、E1/E2 历史经验累积、相对索引、复用归档、当前 H 来自本轮 Actor 快照，以及缺失记录或错误版本被拒绝。
+
+Runner 测试检查了准备模式无须凭据、可编辑 H 与输入相互独立、冻结 Prompt 和配置在启动时复用，以及 ValidationBridge 在 Evolution 模式下将完整输入和指定 H 交给验证容器。最终产物检查拒绝旧版本的执行记录和缺少脚本覆盖的 H。正式八题 Bootstrap 输入也通过了现有索引读取入口。
+
+另在站点的 `localhost/vision2web-sandbox:arm64` 镜像内运行了一次 Evolution CPU fixture。预检与 fixture 的退出码均为 0。fixture 取得 60 秒 Task Clock，分别读取新经验与历史经验并计算出期望值 14 和 9，两处写入均返回 EROFS。验证目标为可编辑 H 中的脚本，两个样例的实际执行都有覆盖记录，未测脚本为 0。登录节点当时对部分 Lustre 路径的 statfs 请求无响应，这个合成测试采用节点本地的输入、相同源码和验证工具，省略了可选的共享 pip 下载缓存。
+
+```bash
+python3.11 -m unittest discover -s tests
+python3.11 -m unittest discover -s proposer/tests
+./rsi evolve --round 2 --dry-run
+```

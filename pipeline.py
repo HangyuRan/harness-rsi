@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parent
 ACTOR = ROOT / 'actor'
 PORTABLE = ACTOR / 'local_qwen38/portable_l1'
 PROMPTS = ACTOR / 'vision2web/inference/prompts.py'
-BOOTSTRAP = ROOT / 'proposer/runner.py'
+PROPOSER = ROOT / 'proposer/runner.py'
 DEFAULT_CONFIG = ROOT / 'configs/experiment.json'
 TERMINAL = {'success', 'failed', 'timeout'}
 
@@ -109,6 +109,18 @@ class Experiment:
     def storage(self, batch):
         return self.root / ('vision2web-l1' if batch is None else f'round-{batch:02}')
 
+    def evolution_dir(self, number):
+        if not 2 <= number <= len(self.web['batch_sizes']):
+            raise ValueError('Evolution requires a configured experience round numbered 2 or later')
+        return self.root/'evolution'/f'round-{number:02}'
+
+    def stage_directory(self, options):
+        if options.action == 'evolve':
+            return self.evolution_dir(options.round)
+        if options.action in ('round', 'prepare', 'review') and (options.batch or 0) >= 3:
+            return self.storage(options.batch)
+        return self.root
+
     def inputs(self, batch):
         if batch is None:
             return names(path_from(self.config_dir, self.config['vision2web']['tasks']))
@@ -117,9 +129,11 @@ class Experiment:
     def h(self, batch, override=None, no_h=False):
         if no_h:
             return None
-        if override:
+        if override and str(override) not in ('@bootstrap', '@evolution'):
             return Path(override).resolve()
-        if batch is None:
+        if override:
+            value = str(override)
+        elif batch is None:
             value = self.config['vision2web']['h']
         else:
             choices = self.web['h_by_batch']
@@ -133,6 +147,15 @@ class Experiment:
                 if not verified_library(run):
                     raise ValueError(f'No completed Bootstrap with validation for the current H0 at {run}')
             return run/'workspace/H0'
+        if value == '@evolution':
+            if batch is None or batch < 3:
+                raise ValueError('@evolution requires an Actor round following an Evolution')
+            run = self.evolution_dir(batch-1)/'run'
+            if not self.preview:
+                from proposer.runner import verified_library
+                if not verified_library(run, mode='evolution'):
+                    raise ValueError(f'No completed, validated Evolution at {run}')
+            return run/'workspace/H'
         return path_from(self.config_dir, value) if value else None
 
     def actor_settings(self, batch):
@@ -161,7 +184,7 @@ class Experiment:
                     env['V2W_VISUAL_'+key.upper()] = j[key]
         return env
 
-    def snapshot(self):
+    def snapshot(self, stage=None):
         if not self.preview:
             version = (ROOT/'SOURCE_VERSION').read_text().strip()
             if version.startswith('$Format') and (ROOT/'.git').exists():
@@ -170,7 +193,7 @@ class Experiment:
                 version = info.stdout.strip() if info.returncode == 0 else 'uncommitted checkout'
             if version.startswith('$Format'):
                 version = 'unversioned source copy'
-            freeze(self.root/'source-revision.txt', version+'\n')
+            freeze((stage or self.root)/'source-revision.txt', version+'\n')
             freeze(self.root/'experiment.json', json_text(self.config))
             freeze(self.root/'site.json', json_text(self.site))
             freeze(self.root/'evolution-order.txt', '\n'.join(self.order)+'\n')
@@ -191,7 +214,7 @@ class Experiment:
         for key in ('OPENAI_API_KEY','ANTHROPIC_API_KEY','ANTHROPIC_AUTH_TOKEN','CODEX_API_KEY',
                     self.config['bootstrap']['api_key_environment_variable']):
             env.pop(key, None)
-        if private == 'bootstrap':
+        if private in ('bootstrap', 'evolution'):
             key = self.config['bootstrap']['api_key_environment_variable']
             if key in os.environ:
                 env[key] = os.environ[key]
@@ -313,18 +336,48 @@ class Experiment:
                 previous.parent.mkdir(exist_ok=True)
                 run.rename(previous)
             elif run.exists():
-                raise RuntimeError(f'Bootstrap has a workspace without a terminal receipt. Check the existing process and {run} before retrying.')
+                plan = run/'launch.json'
+                if (not plan.is_file() or load(plan).get('mode') != 'bootstrap'
+                        or (run/'started.json').exists()):
+                    raise RuntimeError(f'Bootstrap has a workspace without a terminal receipt. Check the existing process and {run} before retrying.')
         if not inputs:
             r1 = self.storage(1)
             if self.preview or not (staged/'index.json').is_file():
                 self.invocation(base,[sys.executable,ROOT/'proposer/stage_inputs.py','--report',r1/'results/report.json',
                                       '--instructions',r1/'datasets/task-inputs','--output',staged])
-        self.invocation(base,[sys.executable,BOOTSTRAP,'--inputs',staged,'--output',run,'--config',cfg,
+        self.invocation(base,[sys.executable,PROPOSER,'--inputs',staged,'--output',run,'--config',cfg,
                               '--codex-bin',self.paths['codex_bin'],'--image-archive',self.paths['image_archive']],
                         self.container_env(), private='bootstrap')
         if not self.preview and (load(run/'run-result.json').get('status')!='completed'
                                  or not (run/'workspace/H0/orchestrator.md').is_file()):
             raise RuntimeError(f'Bootstrap did not produce a validated H0: {run}')
+
+    def evolve(self, number, prepare_only):
+        base = self.evolution_dir(number)
+        run, inputs, config = base/'run', base/'inputs', base/'proposer.json'
+        command = [sys.executable, PROPOSER, '--mode', 'evolution', '--inputs', inputs,
+                   '--output', run, '--config', config, '--codex-bin', self.paths['codex_bin'],
+                   '--image-archive', self.paths['image_archive']]
+        if self.preview:
+            print(f'Current H: {self.storage(number)/"h-used"}; E{number} -> {inputs/"new_experience"}')
+            print(f'Memory: rounds 1..{number-1} and their prior reports -> {inputs/"memory"}')
+        else:
+            from proposer.stage_evolution import prepare
+            from proposer.runner import verified_library
+            if (run/'run-result.json').is_file():
+                if not verified_library(run, mode='evolution'):
+                    raise RuntimeError(f'Inspect the previous Evolution result and validation at {run}')
+                print(f'Using completed Evolution {run}')
+                return
+            freeze(config, json_text(self.proposer_config()))
+            batches = {n: self.batch(n) for n in range(1, number+1)}
+            prepare(self.root, number, inputs, batches)
+        if prepare_only:
+            command.append('--prepare-only')
+        self.invocation(base, command, self.container_env(),
+                        private='' if prepare_only else 'evolution')
+        if not self.preview and not prepare_only and not verified_library(run, mode='evolution'):
+            raise RuntimeError(f'Evolution did not produce a validated H: {run}')
 
     def evaluate(self, profile, check):
         base = self.storage(None)
@@ -388,6 +441,10 @@ def cli():
     vision = commands.add_parser('vision2web', help='Submit the configured Vision2Web L1 task list and wait')
     bootstrap = commands.add_parser('bootstrap', help='Run the isolated Proposer using Round 1 or a specified staged experience')
     bootstrap.add_argument('--inputs',type=Path)
+    evolve = commands.add_parser('evolve', help='Evolve the H used in a completed WebUniverse round')
+    evolve.add_argument('--round', type=int, required=True, help='Latest experience round')
+    evolve.add_argument('--prepare-only', action='store_true', help='Prepare inputs and workspace for review')
+    evolve.add_argument('--dry-run', action='store_true', default=argparse.SUPPRESS, help='Preview without writing files')
     evaluate = commands.add_parser('evaluate', help='Evaluate the configured Vision2Web results')
     evaluate.add_argument('--profile', help='Judge profile from config')
     evaluate.add_argument('--check', action='store_true', help='Inspect inputs without launching the judge')
@@ -415,7 +472,7 @@ def execute(e, options):
     if action == 'config':
         print(json_text({'protocol':e.config,'deployment':e.site,'run_root':str(e.root)}))
         return
-    e.snapshot()
+    e.snapshot(e.stage_directory(options))
     if action == 'prepare':
         e.prepare(options.batch)
     elif action in ('round','vision2web'):
@@ -423,6 +480,8 @@ def execute(e, options):
         e.actor(batch,e.h(batch,options.h,options.no_h))
     elif action == 'bootstrap':
         e.bootstrap(options.inputs)
+    elif action == 'evolve':
+        e.evolve(options.round, options.prepare_only)
     elif action == 'evaluate':
         profile = options.profile or e.judges['default_profile']
         if profile not in e.judges['profiles']:
@@ -453,7 +512,7 @@ def main():
         if options.dry_run or options.action=='config':
             execute(e,options)
         else:
-            with stage_lock(e.root):
+            with stage_lock(e.stage_directory(options)):
                 execute(e,options)
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
         parser.exit(1,f'{exc}\n')

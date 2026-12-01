@@ -48,6 +48,42 @@ class ControllerTests(unittest.TestCase):
                 pipeline.execute(self.e,Namespace(action='sequence'))
             proposer.assert_not_called()
 
+    def test_evolution_dry_run_selects_one_cpu_stage(self):
+        self.e.preview = True
+        for args in (['--dry-run','evolve','--round','2','--prepare-only'],
+                     ['evolve','--round','2','--dry-run']):
+            opts = pipeline.cli().parse_args(args)
+            self.assertTrue(opts.dry_run)
+            out = io.StringIO()
+            with redirect_stdout(out):
+                pipeline.execute(self.e, opts)
+            preview = out.getvalue()
+            self.assertIn('runner.py --mode evolution', preview)
+            self.assertIn('evolution/round-02', preview)
+            self.assertEqual('--prepare-only' in preview, opts.prepare_only)
+            self.assertNotIn('submit.sh', preview)
+        self.assertFalse(self.e.root.exists())
+        with self.assertRaises(ValueError):
+            self.e.evolution_dir(1)
+
+    def test_evolution_handoff_requires_prior_verified_output(self):
+        run = self.e.root/'evolution/round-02/run'
+        with patch('proposer.runner.verified_library',return_value=False) as gate:
+            with self.assertRaisesRegex(ValueError,'Evolution'):
+                self.e.h(3, Path('@evolution'))
+            gate.assert_called_once_with(run, mode='evolution')
+        with patch('proposer.runner.verified_library',return_value=True):
+            self.assertEqual(self.e.h(3,Path('@evolution')),run/'workspace/H')
+
+    def test_evolution_preparation_keeps_historical_revision(self):
+        r = self.e.root
+        r.mkdir(parents=True)
+        (r/'source-revision.txt').write_text('original-actor-revision\n')
+        stage = self.e.evolution_dir(2)
+        self.e.snapshot(stage)
+        self.assertEqual((r/'source-revision.txt').read_text(), 'original-actor-revision\n')
+        self.assertTrue((stage/'source-revision.txt').read_text().strip())
+
     def test_submit_success_without_complete_task_report_is_not_completion(self):
         with patch.object(self.e,'prepare'), patch.object(self.e,'invocation'):
             with self.assertRaisesRegex(RuntimeError,'complete Actor report'):
@@ -61,7 +97,8 @@ class ControllerTests(unittest.TestCase):
             with patch('subprocess.run',return_value=subprocess.CompletedProcess([],0)) as run:
                 for private, expected in [('',set()),('judge',{'V2W_VISUAL_API_KEY'}),
                                           ('openai-judge',{'OPENAI_API_KEY','V2W_VISUAL_API_KEY'}),
-                                          ('bootstrap',{'BOOTSTRAP_OPENAI_API_KEY'})]:
+                                          ('bootstrap',{'BOOTSTRAP_OPENAI_API_KEY'}),
+                                          ('evolution',{'BOOTSTRAP_OPENAI_API_KEY'})]:
                     self.e.invocation(self.e.root,['true'],private=private)
                     env = run.call_args.kwargs['env']
                     self.assertEqual({k for k in ('V2W_VISUAL_API_KEY','OPENAI_API_KEY','BOOTSTRAP_OPENAI_API_KEY',

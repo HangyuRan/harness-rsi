@@ -101,10 +101,14 @@ harness-rsi/
 │   │   ├── bootstrap-validate
 │   │   └── standard_responses.py
 │   ├── tests/
+│   │   ├── test_evolution_runner.py
+│   │   ├── test_experience.py
 │   │   └── test_validation.py
 │   ├── bootstrap_prompt.md
+│   ├── evolution_prompt.md
 │   ├── inputs.md
 │   ├── runner.py
+│   ├── stage_evolution.py
 │   └── stage_inputs.py
 ├── review/
 │   ├── README.md
@@ -130,4 +134,4 @@ harness-rsi/
 ├── pipeline.py
 └── rsi
 
-106 source files. The working checkout also has configs/site.local.json, a machine-specific untracked deployment profile.
+110 source files. The working checkout also has configs/site.local.json, a machine-specific untracked deployment profile.
