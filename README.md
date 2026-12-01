@@ -65,7 +65,9 @@ cp configs/site.example.json configs/site.local.json
 | 服务请求上限 | `max_num_seqs=4`，起始端口 31000 | 同左 |
 | 预算 | 每题 7200 秒，Slurm 9000 秒 | 每题 7200 秒，Slurm 18000 秒 |
 | 推理参数 | BF16，模型长度 262144，Claude 上下文 200000，输出上限 64000，Claude high → Qwen xhigh，显存比例 0.88 | 同左 |
-| 任务与 H | 冻结顺序分为 8、8、其余七批各 16。第一轮无 H，第二轮使用本次 Bootstrap H0 | 默认复现历史 inference_20。可指定 H 或无 H |
+| 任务与 H | 前四轮各 8 题，后六轮各 16 题。第一轮无 H，第二轮使用本次 Bootstrap H0 | 默认复现历史 inference_20。可指定 H 或无 H |
+
+第 3 轮起采用批次修订，将原第 3 批的 16 题拆为第 3、4 轮。两轮分别取冻结顺序的第 17–24 题和第 25–32 题。运行根目录的 `experiment.json` 保存最初的协议，`amendments/round-03.json` 保存此次修订。第 3 轮起，每轮 Actor 与对应 Evolution 目录的 `experiment.json` 均保存实际生效的协议。复用已审阅的第 2 轮 Evolution 时，使用其 `source-revision.txt` 记录的源码版本。[批次修订](configs/amendments/round-03.json)
 
 L1 的默认名单是历史实跑的 20 题。全量实验可在一份研究配置中将 `vision2web.tasks` 指向 [100 题名单](configs/tasks/vision2web-l1-100.txt)，并使用新的实验名。历史 50 题划分保留在 [level1/](actor/local_qwen38/level1/)。每次评测均以对应推理实际使用的同一名单为准。
 

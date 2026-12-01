@@ -1,0 +1,5 @@
+{
+  "effective_from_round": 3,
+  "reason": "Split the original third batch into two consecutive eight-task rounds.",
+  "remaining_batch_sizes": [8, 8, 16, 16, 16, 16, 16, 16]
+}

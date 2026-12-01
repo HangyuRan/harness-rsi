@@ -77,6 +77,8 @@ harness-rsi/
 │   ├── UPSTREAM-README.md
 │   └── setup.py
 ├── configs/
+│   ├── amendments/
+│   │   └── round-03.json
 │   ├── tasks/
 │   │   └── vision2web-l1-100.txt
 │   ├── experiment.json
@@ -134,4 +136,4 @@ harness-rsi/
 ├── pipeline.py
 └── rsi
 
-110 source files. The working checkout also has configs/site.local.json, a machine-specific untracked deployment profile.
+111 source files. The working checkout also has configs/site.local.json, a machine-specific untracked deployment profile.

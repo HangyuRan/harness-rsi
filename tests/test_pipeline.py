@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 import pipeline
+from data import prepare
 
 
 class ControllerTests(unittest.TestCase):
@@ -27,7 +28,12 @@ class ControllerTests(unittest.TestCase):
 
     def test_sequence_preview_and_frozen_batches(self):
         e = self.e
-        self.assertEqual(e.batch(1)+e.batch(2)+sum((e.batch(n) for n in range(3,10)),[]), e.order)
+        self.assertEqual(e.batch(3), e.order[16:24])
+        batches = [e.batch(n) for n in range(1, 11)]
+        self.assertEqual([len(batch) for batch in batches], [8]*4 + [16]*6)
+        self.assertEqual(sum(batches, []), e.order)
+        for n, batch in enumerate(batches, 1):
+            self.assertEqual(prepare.selected(prepare.ORDER, n), batch)
         self.assertEqual(len(set(e.order)), 128)
         e.preview = True
         opts = Namespace(action='sequence')
@@ -75,6 +81,16 @@ class ControllerTests(unittest.TestCase):
         with patch('proposer.runner.verified_library',return_value=True):
             self.assertEqual(self.e.h(3,Path('@evolution')),run/'workspace/H')
 
+    def test_review_of_completed_batch_uses_recorded_h(self):
+        self.e.preview = True
+        stage = self.e.storage(3)
+        stage.mkdir(parents=True)
+        (stage/'h-source.json').write_text(json.dumps('/original/H1'))
+        out = io.StringIO()
+        with redirect_stdout(out):
+            pipeline.execute(self.e, pipeline.cli().parse_args(['review', '--batch', '3', '--skip-capture']))
+        self.assertIn(f'--skills {stage}/h-used/capabilities', out.getvalue())
+
     def test_evolution_preparation_keeps_historical_revision(self):
         r = self.e.root
         r.mkdir(parents=True)
@@ -83,6 +99,39 @@ class ControllerTests(unittest.TestCase):
         self.e.snapshot(stage)
         self.assertEqual((r/'source-revision.txt').read_text(), 'original-actor-revision\n')
         self.assertTrue((stage/'source-revision.txt').read_text().strip())
+
+    def test_round_three_freezes_amendment_without_changing_earlier_inputs(self):
+        e = self.e
+        e.root.mkdir(parents=True)
+        original = pipeline.load(pipeline.DEFAULT_CONFIG)
+        original.pop('batch_amendment', None)
+        self.assertEqual(original['webuniverse']['batch_sizes'], [8, 8] + [16]*7)
+        root_snapshot = e.root/'experiment.json'
+        root_snapshot.write_text(pipeline.json_text(original))
+        root_revision = e.root/'source-revision.txt'
+        root_revision.write_text('original-actor-revision\n')
+        old_evolution = e.evolution_dir(2)
+        old_evolution.mkdir(parents=True)
+        old_revision = old_evolution/'source-revision.txt'
+        old_revision.write_text('reviewed-evolution-revision\n')
+        with self.assertRaisesRegex(ValueError, 'source-revision'):
+            pipeline.execute(e, pipeline.cli().parse_args(['evolve', '--round', '2']))
+
+        expected = e.order[16:24]
+        self.assertEqual(e.inputs(3), expected)
+        selected = e.storage(3)/'datasets/selected.txt'
+        selected.parent.mkdir(parents=True)
+        selected.write_text('\n'.join(expected)+'\n')
+        opts = pipeline.cli().parse_args(['prepare', '--batch', '3'])
+        pipeline.execute(e, opts)
+        pipeline.execute(e, opts)
+        self.assertEqual((e.storage(3)/'tasks.txt').read_text().splitlines(), expected)
+        effective = pipeline.load(e.storage(3)/'experiment.json')
+        self.assertEqual(effective['webuniverse']['batch_sizes'], [8]*4 + [16]*6)
+        self.assertEqual(pipeline.load(e.root/'amendments/round-03.json')['effective_from_round'], 3)
+        self.assertEqual(root_snapshot.read_text(), pipeline.json_text(original))
+        self.assertEqual(root_revision.read_text(), 'original-actor-revision\n')
+        self.assertEqual(old_revision.read_text(), 'reviewed-evolution-revision\n')
 
     def test_submit_success_without_complete_task_report_is_not_completion(self):
         with patch.object(self.e,'prepare'), patch.object(self.e,'invocation'):

@@ -1,5 +1,6 @@
 {
   "experiment": "formal-v1",
+  "batch_amendment": "amendments/round-03.json",
   "site": "site.example.json",
   "actor": {
     "gpu_count": 4,

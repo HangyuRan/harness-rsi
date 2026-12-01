@@ -16,13 +16,13 @@ import sys
 import tempfile
 import time
 import uuid
+from data.prepare import DEFAULT_CONFIG, batch_ids, load_protocol
 
 ROOT = Path(__file__).resolve().parent
 ACTOR = ROOT / 'actor'
 PORTABLE = ACTOR / 'local_qwen38/portable_l1'
 PROMPTS = ACTOR / 'vision2web/inference/prompts.py'
 PROPOSER = ROOT / 'proposer/runner.py'
-DEFAULT_CONFIG = ROOT / 'configs/experiment.json'
 TERMINAL = {'success', 'failed', 'timeout'}
 
 
@@ -79,7 +79,7 @@ class Experiment:
         self.options = options
         self.preview = options.dry_run
         config = options.config.resolve()
-        self.config = load(config)
+        self.original_config, self.config, self.amendment = load_protocol(config)
         local = config.parent / 'site.local.json'
         site_file = options.site or (local if local.exists() else config.parent / self.config['site'])
         self.site = load(site_file)
@@ -100,11 +100,7 @@ class Experiment:
         self.prompt = runpy.run_path(str(PROMPTS))['WEBPAGE_PROMPT']
 
     def batch(self, n):
-        sizes = self.web['batch_sizes']
-        if not 1 <= n <= len(sizes):
-            raise ValueError(f'Batch number must be between 1 and {len(sizes)}')
-        offset = sum(sizes[:n-1])
-        return self.order[offset:offset+sizes[n-1]]
+        return batch_ids(self.order, self.web['batch_sizes'], n)
 
     def storage(self, batch):
         return self.root / ('vision2web-l1' if batch is None else f'round-{batch:02}')
@@ -117,8 +113,10 @@ class Experiment:
     def stage_directory(self, options):
         if options.action == 'evolve':
             return self.evolution_dir(options.round)
-        if options.action in ('round', 'prepare', 'review') and (options.batch or 0) >= 3:
-            return self.storage(options.batch)
+        if options.action in ('round', 'prepare', 'review') and options.batch is not None:
+            self.batch(options.batch)
+            if options.batch >= 3:
+                return self.storage(options.batch)
         return self.root
 
     def inputs(self, batch):
@@ -184,7 +182,7 @@ class Experiment:
                     env['V2W_VISUAL_'+key.upper()] = j[key]
         return env
 
-    def snapshot(self, stage=None):
+    def snapshot(self, stage=None, number=None):
         if not self.preview:
             version = (ROOT/'SOURCE_VERSION').read_text().strip()
             if version.startswith('$Format') and (ROOT/'.git').exists():
@@ -194,9 +192,13 @@ class Experiment:
             if version.startswith('$Format'):
                 version = 'unversioned source copy'
             freeze((stage or self.root)/'source-revision.txt', version+'\n')
-            freeze(self.root/'experiment.json', json_text(self.config))
+            freeze(self.root/'experiment.json', json_text(self.original_config))
             freeze(self.root/'site.json', json_text(self.site))
             freeze(self.root/'evolution-order.txt', '\n'.join(self.order)+'\n')
+            if self.amendment and number is not None and number >= self.amendment['effective_from_round']:
+                first = self.amendment['effective_from_round']
+                freeze(self.root/'amendments'/f'round-{first:02}.json', json_text(self.amendment))
+                freeze(stage/'experiment.json', json_text(self.config))
 
     def invocation(self, directory, command, extra_env=None, private=''):
         command = [str(c) for c in command]
@@ -392,10 +394,12 @@ class Experiment:
                               '--output',base/f'evaluation-{profile}','--tasks',base/'tasks.txt',
                               '--check' if check else '--run'], private=credentials)
 
-    def review(self, batch, h, capture=True):
+    def review(self, batch, h=None, capture=True, no_h=False):
         base = self.storage(batch)
         if (base/'h-source.json').exists():
             h = base/'h-used' if load(base/'h-source.json') else None
+        else:
+            h = self.h(batch, h, no_h)
         cmd = [self.paths['benchmark_python'],'-m','review.export','--results',base/'results',
                '--inputs',base/'datasets','--model',self.actor_settings(batch)['model'],'--output',base/'review']
         if h:
@@ -470,9 +474,10 @@ def cli():
 def execute(e, options):
     action = options.action
     if action == 'config':
-        print(json_text({'protocol':e.config,'deployment':e.site,'run_root':str(e.root)}))
+        print(json_text({'protocol':e.config,'batch_amendment':e.amendment,'deployment':e.site,'run_root':str(e.root)}))
         return
-    e.snapshot(e.stage_directory(options))
+    number = getattr(options, 'batch', None) if action != 'evolve' else options.round
+    e.snapshot(e.stage_directory(options), number)
     if action == 'prepare':
         e.prepare(options.batch)
     elif action in ('round','vision2web'):
@@ -488,7 +493,7 @@ def execute(e, options):
             raise ValueError(f'Unknown evaluation profile: {profile}')
         e.evaluate(profile,options.check)
     elif action == 'review':
-        e.review(options.batch,e.h(options.batch,options.h,options.no_h),not options.skip_capture)
+        e.review(options.batch,options.h,not options.skip_capture,options.no_h)
     elif action == 'validate-h':
         e.validate(options.h,options.output,options.fixture,options.script)
     elif action == 'setup':

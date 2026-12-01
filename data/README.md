@@ -1,6 +1,6 @@
 # 题目与目录映射
 
-`evolution-order.txt` 保存实验使用的 128 个 WebUniverse ID。第 1、2 批各 8 题，第 3 至 9 批各 16 题。统一入口从实验配置选择本批，落盘 `tasks.txt` 后把这份清单传给数据准备程序。
+`evolution-order.txt` 保存实验使用的 128 个 WebUniverse ID。正式实验前 4 轮各取连续 8 题，第 5 至 10 轮各取连续 16 题。统一入口从实验配置选择本轮，落盘 `tasks.txt` 后把这份清单传给数据准备程序。独立的 `list --batch` 和 `webuniverse --batch` 命令读取同一份正式配置。[第 3 轮起生效的批次修订](../configs/amendments/round-03.json)
 
 WebUniverse 的 `paths.webuniverse_source` 可以是迁移包的 `rsi-base.tar`，也可以是解包后的 `webuniverse-evolution128-v2-20261126` 目录。后者包含 `ids.txt`、`manifest.json` 和 `actor-inputs/<id>/`。程序只读取所选题的素材、参考图、原始指令及来源字段。下面的命令从仓库根目录运行。
 

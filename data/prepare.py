@@ -11,24 +11,47 @@ import tempfile
 from pathlib import Path, PurePosixPath
 
 HERE = Path(__file__).resolve().parent
+DEFAULT_CONFIG = HERE.parent / 'configs/experiment.json'
 ORDER = HERE / 'evolution-order.txt'
 WORKFLOW = HERE / 'l1-workflow.json'
 VIEWS = ('desktop', 'tablet', 'mobile')
-BATCHES = (8, 8, 16, 16, 16, 16, 16, 16, 16)
 PREFIX = 'data/webuniverse-evolution128-v2-20261126'
+
+
+def load_protocol(config):
+    """Return the original frozen protocol, the effective protocol, and its optional batch amendment."""
+    original = json.loads(config.read_text())
+    reference = original.pop('batch_amendment', None)
+    if reference is None:
+        return original, original, None
+    amendment = json.loads((config.parent / reference).read_text())
+    first = amendment['effective_from_round']
+    sizes = original['webuniverse']['batch_sizes']
+    remaining = amendment['remaining_batch_sizes']
+    if (type(first) is not int or not 3 <= first <= len(sizes)
+            or not isinstance(remaining, list) or any(type(s) is not int or s <= 0 for s in remaining)
+            or sum(remaining) != sum(sizes[first - 1:])):
+        raise ValueError('A batch amendment must cover every remaining task after the first two rounds')
+    web = original['webuniverse'] | {'batch_sizes': sizes[:first - 1] + remaining}
+    return original, original | {'webuniverse': web}, amendment
+
+
+def batch_ids(order, sizes, number):
+    if not 1 <= number <= len(sizes):
+        raise ValueError(f'Batch number must be between 1 and {len(sizes)}')
+    start = sum(sizes[:number - 1])
+    return order[start:start + sizes[number - 1]]
 
 
 def selected(order, batch=None):
     ids = order.read_text().splitlines()
-    if (len(ids) != sum(BATCHES) or len(set(ids)) != len(ids)
+    if (len(ids) != 128 or len(set(ids)) != len(ids)
             or any(not re.fullmatch(r'webuniverse-[0-9]{5}', name) for name in ids)):
         raise ValueError(f'{order} must contain the 128 distinct WebUniverse IDs')
     if batch is None:
         return ids
-    if not 1 <= batch <= len(BATCHES):
-        raise ValueError('Batch must be between 1 and 9')
-    start = sum(BATCHES[:batch - 1])
-    return ids[start:start + BATCHES[batch - 1]]
+    _, protocol, _ = load_protocol(DEFAULT_CONFIG)
+    return batch_ids(ids, protocol['webuniverse']['batch_sizes'], batch)
 
 
 def target(root, task, rel):
@@ -197,7 +220,7 @@ def main():
         if kind != 'vision2web':
             sub.add_argument('--order', type=Path, default=ORDER)
             selector = sub.add_mutually_exclusive_group()
-            selector.add_argument('--batch', type=int, choices=range(1, 10))
+            selector.add_argument('--batch', type=int)
             if kind == 'webuniverse':
                 selector.add_argument('--tasks-file', type=Path)
         if kind != 'list':
