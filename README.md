@@ -18,7 +18,7 @@
 | [data/](data/) | 冻结的 128 题和顺序、官方三视口 workflow、WebUniverse 与官方 L1 数据准备 |
 | [actor/vision2web/](actor/vision2web/) | 官方任务 Prompt、数据对象、推理及部署评测引擎、视觉裁判、原生分数分析 |
 | [actor/local_qwen38/level1/](actor/local_qwen38/level1/) | 队列、分配及重试、已有 L1 名单、历史评测包装 |
-| [actor/local_qwen38/portable_l1/](actor/local_qwen38/portable_l1/) | Dockerfile、依赖、vLLM、Slurm、单题容器、preflight、用户级说明和工作区采集 |
+| [actor/local_qwen38/portable_l1/](actor/local_qwen38/portable_l1/) | Dockerfile、依赖、vLLM、Slurm、单题容器、preflight 和工作区采集 |
 | [harness/](harness/) | Capability Contract Schema、用实际 Actor 镜像准备 H 并执行指定接口样例 |
 | [proposer/](proposer/) | Bootstrap 和 Evolution 的固定 Prompt、完整经验与历史索引、独立 Codex Runner、验证请求及产物归档 |
 | [review/](review/) | 原始工具记录、能力与网络活动、用量、退出原因、部署截图、单题离线 HTML 与内嵌 ZIP |
@@ -67,7 +67,7 @@ cp configs/site.example.json configs/site.local.json
 | 推理参数 | BF16，模型长度 262144，Claude 上下文 200000，输出上限 64000，Claude high → Qwen xhigh，显存比例 0.88 | 同左 |
 | 任务与 H | 前四轮各 8 题，后六轮各 16 题。第一轮无 H，第二轮使用本次 Bootstrap H0 | 默认复现历史 inference_20。可指定 H 或无 H |
 
-第 3 轮起采用批次修订，将原第 3 批的 16 题拆为第 3、4 轮。两轮分别取冻结顺序的第 17–24 题和第 25–32 题。运行根目录的 `experiment.json` 保存最初的协议，`amendments/round-03.json` 保存此次修订。第 3 轮起，每轮 Actor 与对应 Evolution 目录的 `experiment.json` 均保存实际生效的协议。复用已审阅的第 2 轮 Evolution 时，使用其 `source-revision.txt` 记录的源码版本。[批次修订](configs/amendments/round-03.json)
+默认实验 `formal-v2` 在 `configs/experiment.json` 中直接定义十轮批次，按冻结顺序覆盖 128 题。第 3、4 轮分别取第 17–24 题和第 25–32 题。
 
 L1 的默认名单是历史实跑的 20 题。全量实验可在一份研究配置中将 `vision2web.tasks` 指向 [100 题名单](configs/tasks/vision2web-l1-100.txt)，并使用新的实验名。历史 50 题划分保留在 [level1/](actor/local_qwen38/level1/)。每次评测均以对应推理实际使用的同一名单为准。
 
@@ -112,13 +112,13 @@ H/
     └── scripts/          # 有可执行程序时使用
 ```
 
-运行器保存本次使用的 H 副本，按 `orchestrator.md → /workspace/CLAUDE.md`、`capabilities/ → /workspace/.claude/skills/` 只读挂载。容器默认 Python 在 180 秒的 preflight 内准备所有 contract 声明的包、Pillow 和 NumPy，并检查所需命令。无 H 模式准备基础视觉库。两种模式均遵守同一用户级运行说明。Actor 启动时写入 `/workspace/.runtime/task_clock.json`，包含 Unix 秒 `start_timestamp`、`deadline_timestamp` 和 `time_budget_seconds`。重试时使用当前剩余预算。 [Contract Schema](harness/contract.schema.json) · [用户级说明](actor/local_qwen38/portable_l1/runtime-claude.md)
+运行器保存本次使用的 H 副本，按 `orchestrator.md → /workspace/CLAUDE.md`、`capabilities/ → /workspace/.claude/skills/` 只读挂载。容器默认 Python 在 180 秒的 preflight 内准备所有 contract 声明的包、Pillow 和 NumPy，并检查所需命令。无 H 模式准备基础视觉库。宿主机记录 Actor 实际耗时，调度器按剩余预算重试。[Contract Schema](harness/contract.schema.json)
 
 每个服务先分配相邻的两道 WebUniverse 题。任务多于并发槽位时继续按顺序轮转。Slurm 作业等待正常退出或用尽预算的任务落盘。缺少交付脚本的正常退出会记录为交付失败。服务、依赖或基础设施异常留在现有 allocation 中处理。需人工介入时，按 `results/_control/` 日志所示修复并触发相应重试。Slurm 的 wall time 仍是硬上限，较大批次的总耗时可能跨 allocation。再次运行同一入口会复用已有状态、归档此前尝试。详见 [Actor 运行说明](actor/README.md)。
 
 ## Proposer 隔离与输出
 
-Proposer 使用独立容器、空的 HOME、独立 CODEX_HOME 和新 session。只读输入包含八题的题面、参考图、资源、每次尝试的 Actor 原始流与原生会话、工具返回、产物、Schema、验证工具使用方式和 Task Clock 接口说明。开发者会话及此前设计的 H 不作为输入。模型回答、工具逻辑和能力数量由该次 Proposer 决定。 [Bootstrap Prompt](proposer/bootstrap_prompt.md) · [输入接口](proposer/inputs.md)
+Proposer 使用独立容器、空的 HOME、独立 CODEX_HOME 和新 session。只读输入包含八题的题面、参考图、资源、每次尝试的 Actor 原始流与原生会话、工具返回、产物、Schema 和验证工具使用说明。开发者会话及此前设计的 H 不作为输入。模型回答、工具逻辑和能力数量由该次 Proposer 决定。 [Bootstrap Prompt](proposer/bootstrap_prompt.md) · [输入接口](proposer/inputs.md)
 
 Proposer 可通过 `bootstrap-validate` 将自己编写的 fixture 送入新的 Actor 验证容器，复用单题 preflight 后执行。实际测试覆盖哪些入口和样例，请结合该次报告及 `validation/` 下的日志判断。费用仅在 API 返回时记录。
 
@@ -146,7 +146,7 @@ Proposer 可通过 `bootstrap-validate` 将自己编写的 fixture 送入新的 
 |---|---|
 | 已解析站点参数、实验协议、冻结顺序、源码提交 | `site.json`、`experiment.json`、`evolution-order.txt`、`source-revision.txt` |
 | 实际启动过的本地命令、工作目录、退出码、UTC 起止时间 | 各阶段的 `commands/*.json` |
-| 单轮任务列表、Actor 配置、实际 Prompt、用户级说明与 H 来源 | `round-NN/{tasks.txt,actor.json,actor-prompt.txt,runtime-claude.md,site.env,h-source.json}`，有 H 时附 `h-used/` |
+| 单轮任务列表、Actor 配置、实际 Prompt 与 H 来源 | `round-NN/{tasks.txt,actor.json,actor-prompt.txt,site.env,h-source.json}`，有 H 时附 `h-used/` |
 | Slurm 命令、Job ID、调度状态 | `round-NN/results/_control/{submission.sh,slurm-job-id,state.json}`。进度见 `results/progress.json` |
 | 原始 Actor 流、stderr、native JSONL、工具返回、/tmp、文件改动历史、preflight、收据 | `round-NN/results/_control/attempts/<id>/<attempt>/` |
 | 最终网页和工作区 | `round-NN/results/webpage/claude_code/<model>/<id>/` |

@@ -243,7 +243,6 @@ class Experiment:
             freeze(base/'tasks.txt', '\n'.join(ids)+'\n')
             freeze(base/'actor.json', json_text(self.actor_settings(batch)))
             freeze(base/'actor-prompt.txt', self.prompt)
-            freeze(base/'runtime-claude.md', (PORTABLE/'runtime-claude.md').read_text())
         output = base/'datasets'
         if not self.preview and (output/'selected.txt').is_file() and names(output/'selected.txt') == ids:
             return

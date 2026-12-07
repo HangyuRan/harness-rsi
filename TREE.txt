@@ -16,8 +16,8 @@ harness-rsi/
 │   │       ├── tests/
 │   │       │   ├── sse_fixture.py
 │   │       │   ├── test_eval_aggregation.py
-│   │       │   ├── test_scheduler.py
-│   │       │   └── test_task_clock_cpu.py
+│   │       │   ├── test_hooks_cpu.py
+│   │       │   └── test_scheduler.py
 │   │       ├── Dockerfile
 │   │       ├── _env.sh
 │   │       ├── baseline-environment-benchmark.txt
@@ -36,7 +36,6 @@ harness-rsi/
 │   │       ├── preflight.sh
 │   │       ├── requirements-benchmark.txt
 │   │       ├── requirements-vllm.txt
-│   │       ├── runtime-claude.md
 │   │       ├── serve.sh
 │   │       ├── setup.sh
 │   │       ├── submit.sh

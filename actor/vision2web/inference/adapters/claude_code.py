@@ -63,8 +63,6 @@ class ClaudeCodeAdapter(BaseAdapter):
             await self._write_prompt_file(container_id, prompt_path, prompt)
 
             claude_cmd = (
-                "mkdir -p /workspace/.runtime\n"
-                "printf '%s\\n' \"$1\" > /workspace/.runtime/task_clock.json\n"
                 "exec claude"
                 " --print"
                 " --verbose"
@@ -79,7 +77,7 @@ class ClaudeCodeAdapter(BaseAdapter):
                 "-w", "/workspace",
                 *env_flags,
                 container_id,
-                "sh", "-ec", claude_cmd, "actor",
+                "sh", "-c", claude_cmd,
             ]
 
             self.logger.info(f"Running Claude Code CLI for {project_info['name']}...")
@@ -88,8 +86,7 @@ class ClaudeCodeAdapter(BaseAdapter):
             stream_path = capture / 'actor-stream.jsonl'
             stderr_path = capture / 'actor-stderr.log'
             with stream_path.open('wb') as stream, stderr_path.open('wb') as errors:
-                # Pair the wall clock visible to the Actor with the monotonic
-                # clock used by the timeout. Each retry gets its remaining budget.
+                # Record the attempt start for scheduler retry accounting.
                 actor_started = time.monotonic()
                 start_timestamp = time.time()
                 deadline = actor_started + self.timeout if self.timeout else None
@@ -107,7 +104,7 @@ class ClaudeCodeAdapter(BaseAdapter):
                     os.fsync(out.fileno())
                 pending_clock.replace(capture / 'actor-clock.json')
                 proc = await asyncio.create_subprocess_exec(
-                    *cmd, json.dumps(clock), stdout=stream, stderr=errors,
+                    *cmd, stdout=stream, stderr=errors,
                 )
 
             actor_stopped = None

@@ -209,24 +209,7 @@ def successful_scripts(log):
 
 
 def clocked_fixture(start, argv, budget, log):
-    # The caller sets the container working directory to /workspace. Publish
-    # the clock in the same exec as the fixture, after dependency preparation.
-    launcher = ('mkdir -p .runtime\n'
-                'printf "%s\\n" "$1" > .runtime/task_clock.json\n'
-                'shift\n'
-                'exec "$@"')
-    deadline = time.monotonic() + budget
-    started = time.time()
-    clock = {'start_timestamp': started, 'deadline_timestamp': started + budget,
-             'time_budget_seconds': budget}
-    with subprocess.Popen([*start, 'sh', '-ec', launcher, 'task-clock', json.dumps(clock), *argv],
-                          stdout=log, stderr=subprocess.STDOUT) as process:
-        try:
-            process.wait(timeout=max(0, deadline - time.monotonic()))
-        except subprocess.TimeoutExpired:
-            process.kill()
-            raise
-    return process
+    return subprocess.run([*start, *argv], stdout=log, stderr=subprocess.STDOUT, timeout=budget)
 
 
 def validate(cli, config, h, output, fixture=None, script=None, inputs=None, name=None):
@@ -255,7 +238,6 @@ def validate(cli, config, h, output, fixture=None, script=None, inputs=None, nam
         workspace.mkdir()
     cache = os.getenv('V2W_H_PIP_CACHE')
     mounts = [*mount(workspace, '/workspace', 'rw'),
-              *mount(PREFLIGHT.with_name('runtime-claude.md'), '/root/.claude/CLAUDE.md'),
               *mount(snapshot / 'orchestrator.md', '/workspace/CLAUDE.md'),
               *mount(snapshot / 'capabilities', '/workspace/.claude/skills'),
               *mount(PREFLIGHT, '/bootstrap/h_dependencies.py')]

@@ -89,22 +89,6 @@ Pillow and NumPy are included in the baseline dependency preparation.
 
 The evolved harness should remain compatible with this environment and retain its host-independent representation.
 
-## Actor Task Clock
-
-The Actor Runner writes `/workspace/.runtime/task_clock.json` when the Actor starts.
-
-The file contains:
-
-- `start_timestamp`: Task execution start time.
-- `deadline_timestamp`: Task execution deadline.
-- `time_budget_seconds`: Available execution budget.
-
-All timestamps are Unix timestamps in seconds.
-
-The fixed user-level Claude Code instructions document this interface. It is available independently of H.
-
-An execution validation fixture receives the same interface. The validator writes a fresh clock after preflight and immediately before starting the fixture. Its deadline corresponds to the timeout enforced for that fixture.
-
 ## Validation Interface
 
 Use the existing `bootstrap-validate` command to validate the evolved harness in the Actor container.
@@ -269,9 +253,13 @@ SKILL.md and contract.json are required for every capability. The scripts direct
 
 The Orchestrator gives guidance that the Actor can ignore. A capability takes effect only when the Actor chooses to invoke it. Claude Code automatically runs configured hooks on `PreToolUse`, `PostToolUse`, `Stop`, or `UserPromptSubmit`. A hook can deny a tool call, inject feedback into the model's next turn, or prevent the session from ending. See “Harness Hooks (Optional)” in `/inputs/README.md`, sourced from `proposer/inputs.md`, for the tested Claude Code hook I/O protocol.
 
-In earlier rounds, the Orchestrator directed the Actor to deliver early and reserve time for deployment. The Actor still followed the task prompt's sequence of implementation and pixel-level verification before writing `start.sh`. Many tasks timed out without a launch script even though the page had long been previewable. When guidance or an available capability fails to change observed behavior, consider a hook that enforces the required action at the relevant decision point.
+In earlier rounds the Actor sometimes continued pixel-level verification even after the Orchestrator had directed it to package the page early. In formal-v1 Round 4, task 07479 reached its hard timeout without a `start.sh`. The Actor repeatedly deferred packaging while refining local visual details. A `PostToolUse` hook's `additionalContext` is a soft reminder that the Actor can acknowledge and defer.
 
-Read task data only from stdin and the workspace. A hook must never create or modify product files, including `start.sh`, HTML, CSS, JavaScript, and README files. Influence the Actor only by denying a call, returning feedback, or blocking termination. Keep each hook deterministic and lightweight enough to finish well within its declared `timeout`. If state must persist across invocations, store it only under `/tmp`. Bound every Stop intervention, for example by allowing at most two blocks per session, and ensure a later Stop can always release the session. A hook may read `/workspace/.runtime/task_clock.json` to make time-dependent decisions. Skip those checks if the clock is absent.
+For a delivery invariant, consider a one-time `PreToolUse` gate. For example, activate it after the first successful local preview or basic viewport check, or after repeated code edits following a preview, if the Actor has yet to demonstrate a working `/workspace/start.sh`. Return `permissionDecision: "deny"` for further edits unrelated to delivery and explain how to release the gate. Allow the Actor to create, run, test and repair the entry point. Once the Actor has launched the page with that script and verified it responds, release the gate for the rest of the session so all visual and interaction refinements can proceed.
+
+Read task data only from stdin and the workspace. A hook must never create or modify product files, including `start.sh`, HTML, CSS, JavaScript, and README files. Influence the Actor only by denying a call, returning feedback, or blocking termination. Keep each hook deterministic and lightweight enough to finish well within its declared `timeout`. If state must persist across invocations, store it only under `/tmp`. Bound every Stop intervention, for example by allowing at most two blocks per session, and ensure a later Stop can always release the session.
+
+The Actor and validation containers provide no built-in task clock or deadline file. If a hook needs elapsed session time, record the starting Unix timestamp under `/tmp` on its first invocation (for example, `UserPromptSubmit` or the first tool event). Scope it to the session and preserve it across later invocations. Use the task durations and timeout limits observed in experience records such as `receipt.json` and `run-record.json` to plan checkpoints.
 
 ### SKILL.md
 

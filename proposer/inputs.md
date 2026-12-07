@@ -18,7 +18,7 @@ Run `bootstrap-validate` for dependency preparation only. To run execution check
 bootstrap-validate --fixture validation/fixtures --script check.sh
 ```
 
-Each invocation creates a fresh container using the Actor image. Your fixture directory becomes its `/workspace`. H0 is mounted read-only as `/workspace/CLAUDE.md` and `/workspace/.claude/skills/`. The existing dependency preflight reads the contracts and uses the default container Python, with a 180-second limit. The check file runs only after successful preflight, from `/workspace`, using the same default Python. It can invoke the generated Capability entry points and localhost fixture services. The helper preserves logs, return codes and fixture outputs under the printed `/validation/<id>/` path. Use those records in the bootstrap report.
+Neither the Actor nor the validation container provides a built-in task clock or deadline file. Each validation invocation creates a fresh container using the Actor image. Your fixture directory becomes its `/workspace`. H0 is mounted read-only as `/workspace/CLAUDE.md` and `/workspace/.claude/skills/`. The existing dependency preflight reads the contracts and uses the default container Python, with a 180-second limit. The check file runs only after successful preflight, from `/workspace`, using the same default Python. It can invoke the generated Capability entry points and localhost fixture services. The helper preserves logs, return codes and fixture outputs under the printed `/validation/<id>/` path. Use those records in the bootstrap report.
 
 Write fixture assertions for the documented outputs. Use the fixture's PATH commands `python` or `python3` with the default interpreter startup. These record H scripts executed as `__main__` and H modules whose named Python functions complete during that invocation. A bare import leaves an imported helper untested. For subprocesses, invoke `python` or `python3` through PATH as well. Absolute interpreter paths, other interpreter names, and flags that disable the startup hook (such as `-I`, `-E`, and `-S`) bypass automatic observation. For shell, Node, or other executable programs, invoke `validate-script` with the path relative to the mounted skills directory. It forwards arguments, stdin, stdout, and the program's exit status. For example:
 
@@ -48,9 +48,3 @@ Claude Code 2.1.221 passes a JSON object on stdin. The tested events included `h
 | Stop | On `stop_hook_active: false`, write the feedback to stderr, leave stdout empty and exit 2. On the next Stop, `stop_hook_active` was true. | The first Stop delivered the feedback to the model. Exit 0 with empty streams on the second Stop let the session finish. |
 
 To record coverage, pipe representative stdin JSON to `python3 /workspace/.claude/hooks/check.py` or `validate-script hooks/check.sh` in a validation fixture. Assert the output and exit status for the event you exercise. Every inventoried `hooks/<path>` needs a successful invocation on the final H. For a Stop hook that exits 2 to block, exercise the exit-0 release path as well.
-
-## Actor Task Clock
-
-The Actor Runner writes `/workspace/.runtime/task_clock.json` when the Actor starts. It contains `start_timestamp`, `deadline_timestamp`, and `time_budget_seconds`. Timestamps are Unix timestamps in seconds. The fixed user-level Claude Code instructions document this interface. It is available independently of H.
-
-An execution fixture receives the same interface. After preflight, the validator writes a fresh clock immediately before starting the fixture. Its deadline is the timeout enforced for that fixture. Dependency-only validation does not start an execution clock.

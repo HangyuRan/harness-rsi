@@ -120,10 +120,10 @@ def run(root):
                             '--dangerously-skip-permissions', 'Run the local hook fixture.')
             assert result.returncode == 0, (result.returncode, result.stdout, result.stderr)
             assert not (workspace / 'denied-marker').exists(), 'Denied Bash command executed'
+            checked('exec', container, 'test', '!', '-e', '/workspace/.runtime')
             mounts = {m['Destination']: m for m in json.loads(checked('inspect', container))[0]['Mounts']}
             for destination, source in [('/root/.claude/settings.json', h / 'settings.json'),
-                                        ('/workspace/.claude/hooks', h / 'hooks'),
-                                        ('/root/.claude/CLAUDE.md', PORTABLE / 'runtime-claude.md')]:
+                                        ('/workspace/.claude/hooks', h / 'hooks')]:
                 assert mounts[destination]['Source'] == str(source) and not mounts[destination]['RW']
             assert mounts['/root/.claude/projects']['RW'] and list((root / 'trace').rglob('*.jsonl'))
         finally:

@@ -28,6 +28,8 @@ class ControllerTests(unittest.TestCase):
 
     def test_sequence_preview_and_frozen_batches(self):
         e = self.e
+        self.assertEqual(e.root.name, 'formal-v2')
+        self.assertIsNone(e.amendment)
         self.assertEqual(e.batch(3), e.order[16:24])
         batches = [e.batch(n) for n in range(1, 11)]
         self.assertEqual([len(batch) for batch in batches], [8]*4 + [16]*6)
@@ -136,11 +138,14 @@ class ControllerTests(unittest.TestCase):
         self.assertTrue((stage/'source-revision.txt').read_text().strip())
 
     def test_round_three_freezes_amendment_without_changing_earlier_inputs(self):
-        e = self.e
-        e.root.mkdir(parents=True)
         original = pipeline.load(pipeline.DEFAULT_CONFIG)
-        original.pop('batch_amendment', None)
-        self.assertEqual(original['webuniverse']['batch_sizes'], [8, 8] + [16]*7)
+        original['webuniverse']['order'] = str(prepare.ORDER)
+        original['webuniverse']['batch_sizes'] = [8, 8] + [16]*7
+        config = self.site.parent/'experiment.json'
+        amendment = pipeline.DEFAULT_CONFIG.parent/'amendments/round-03.json'
+        config.write_text(pipeline.json_text(original | {'batch_amendment': str(amendment)}))
+        e = pipeline.Experiment(Namespace(config=config, site=self.site, dry_run=False))
+        e.root.mkdir(parents=True)
         root_snapshot = e.root/'experiment.json'
         root_snapshot.write_text(pipeline.json_text(original))
         root_revision = e.root/'source-revision.txt'

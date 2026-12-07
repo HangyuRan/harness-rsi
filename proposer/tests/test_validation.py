@@ -146,7 +146,7 @@ class FinalLibraryValidation(unittest.TestCase):
         (self.hooks / 'data.json').write_text('{}')
         caps = self.script('cap/private/check', 'pass\n')
         leaf = {'type': 'command', 'command': '/usr/bin/python3 -u /workspace/.claude/hooks/check.py '
-                                             '--clock=/workspace/.runtime/task_clock.json'}
+                                             '--input=/workspace/sample.json'}
         events = {event: [{'matcher': 'Write', 'hooks': [dict(leaf, timeout=60)]}]
                   for event in ['PreToolUse', 'PostToolUse', 'UserPromptSubmit']}
         events['Stop'] = [{'hooks': [
