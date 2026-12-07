@@ -175,6 +175,18 @@ def screenshot(task, out, cmd, image, script):
             raise
 
 
+def capture_complete(directory):
+    summary = directory / 'review-summary.json'
+    if not summary.is_file():
+        return False
+    report = json.loads(summary.read_text())
+    if report['result'] == 'captured':
+        return all((directory / name).is_file() for name in ('capture.json', 'desktop.png', 'tablet.png', 'mobile.png'))
+    # Failed and partial deployments are also terminal review evidence.
+    return report['result'] in ('unavailable', 'partial') and all(
+        (directory / (name + '.png')).is_file() for name in report['views'])
+
+
 def export(args):
     out, results = args.output.resolve(), args.results.resolve(strict=True)
     out.mkdir(parents=True, exist_ok=True)
@@ -185,7 +197,9 @@ def export(args):
     if engine not in ('docker', 'podman'):
         raise ValueError('V2W_CONTAINER_ENGINE must be docker or podman')
     cmd = podman_command(args.podman_dir, binary) if engine == 'podman' else [binary]
-    if args.capture:
+    capture_tasks = {t['id'] for t in tasks if args.capture and (
+        not args.evidence_only or not capture_complete(out / 'review-captures' / t['id']))}
+    if capture_tasks:
         if not args.image:
             raise ValueError('--capture requires --image or V2W_SANDBOX_IMAGE')
         check_image = ['image', 'exists'] if engine == 'podman' else ['image', 'inspect']
@@ -195,10 +209,16 @@ def export(args):
                 raise ValueError(f'Load {args.image} into the selected Podman storage or supply --image-archive')
             subprocess.run([*cmd, 'load', '-i', str(args.image_archive)], check=True)
     output = out / 'review-by-task'
-    output.mkdir(exist_ok=True)
+    if not args.evidence_only:
+        output.mkdir(exist_ok=True)
     for task in tasks:
         name = task['id']
         evidence_dir = out / 'review-evidence' / name
+        captures = out / 'review-captures' / name
+        if name in capture_tasks:
+            screenshot(task, captures, cmd, args.image, args.capture_script)
+        if args.evidence_only and (evidence_dir / 'activity.json').is_file():
+            continue
         attempts = []
         total_tools, total_tokens = Counter(), Counter()
         clock = 0.0
@@ -233,12 +253,13 @@ def export(args):
         write_json(evidence_dir / 'statistics.json', stats)
         write_json(evidence_dir / 'task-report.json', task)
         write_json(evidence_dir / 'activity.json', activity)
-        captures = out / 'review-captures' / name
-        if args.capture:
-            screenshot(task, captures, cmd, args.image, args.capture_script)
+        if args.evidence_only:
+            continue
         package = output / (name + '.html')
         capture = pack(task, args.inputs, package, captures, evidence_dir)
         print(f'{package}: {capture["mode"]}, {capture["result"]}', flush=True)
+    if args.evidence_only:
+        return
     # Keep prior per-task exports when regenerating just one task.
     projects = json.loads((results / '_control/state.json').read_text())['projects']
     published = [out / 'review-evidence' / name for name in projects if (output / (name + '.html')).is_file()]
@@ -267,6 +288,7 @@ def main():
     p.add_argument('--skills', type=Path, help='Capability directory used in these rollouts')
     p.add_argument('--task', action='append')
     p.add_argument('--capture', action='store_true', help='Deploy each saved workspace and take fresh screenshots')
+    p.add_argument('--evidence-only', action='store_true', help='Fill missing per-task evidence without packaging HTML')
     p.add_argument('--image', default=os.environ.get('V2W_SANDBOX_IMAGE'))
     p.add_argument('--image-archive', type=Path)
     p.add_argument('--capture-script', type=Path, default=HERE / 'capture_browser.py')

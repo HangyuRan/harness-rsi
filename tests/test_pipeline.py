@@ -42,9 +42,12 @@ class ControllerTests(unittest.TestCase):
             pipeline.execute(e,opts)
         commands = out.getvalue().splitlines()
         self.assertEqual(sum('submit.sh' in s for s in commands), 2)
+        self.assertLess(next(i for i,s in enumerate(commands) if '--evidence-only' in s),
+                        next(i for i,s in enumerate(commands) if 'stage_inputs.py' in s))
         self.assertLess(next(i for i,s in enumerate(commands) if 'stage_inputs.py' in s),
                         next(i for i,s in enumerate(commands) if 'runner.py' in s))
         self.assertIn('round-02',next(s for s in commands if 'round-02/site.env' in s))
+        self.assertTrue(all('--evidence-only' in s for s in commands if '--capture' in s))
         self.assertFalse(e.root.exists())
 
     def test_failed_actor_cannot_start_proposer(self):
@@ -66,6 +69,7 @@ class ControllerTests(unittest.TestCase):
             preview = out.getvalue()
             self.assertIn('runner.py --mode evolution', preview)
             self.assertIn('evolution/round-02', preview)
+            self.assertEqual(preview.count('--evidence-only'), 2)
             self.assertEqual('--prepare-only' in preview, opts.prepare_only)
             self.assertNotIn('submit.sh', preview)
         self.assertFalse(self.e.root.exists())
@@ -90,6 +94,37 @@ class ControllerTests(unittest.TestCase):
         with redirect_stdout(out):
             pipeline.execute(self.e, pipeline.cli().parse_args(['review', '--batch', '3', '--skip-capture']))
         self.assertIn(f'--skills {stage}/h-used/capabilities', out.getvalue())
+
+    def test_proposer_review_reuses_terminal_capture_and_activity(self):
+        e = self.e
+        review = e.storage(1)/'review'
+        for task in e.batch(1):
+            capture = review/'review-captures'/task
+            capture.mkdir(parents=True)
+            (capture/'review-summary.json').write_text('{"result":"unavailable","views":{}}')
+            evidence = review/'review-evidence'/task
+            evidence.mkdir(parents=True)
+            (evidence/'activity.json').write_text('{}')
+        with patch.object(e, 'invocation') as invoke:
+            e.review(1, evidence_only=True)
+            invoke.assert_not_called()
+            missing = e.batch(1)[-1]
+            (review/'review-evidence'/missing/'activity.json').unlink()
+            ids = e.batch(1)
+            (review.parent/'tasks.txt').write_text('\n'.join(ids)+'\n')
+            report = review.parent/'results/report.json'
+            report.parent.mkdir()
+            rows = [dict(id=name, status='success') for name in ids]
+            report.write_text(json.dumps([*rows[:-1], dict(id=missing, status='running')]))
+            with self.assertRaisesRegex(ValueError, 'terminal report'):
+                e.review(1, evidence_only=True)
+            invoke.assert_not_called()
+            report.write_text(json.dumps(rows))
+            e.review(1, evidence_only=True)
+            _, cmd, _ = invoke.call_args.args
+            self.assertIn('--capture', cmd)
+            self.assertIn('--evidence-only', cmd)
+            self.assertEqual([cmd[i+1] for i, v in enumerate(cmd) if v == '--task'], [missing])
 
     def test_evolution_preparation_keeps_historical_revision(self):
         r = self.e.root
@@ -137,6 +172,25 @@ class ControllerTests(unittest.TestCase):
         with patch.object(self.e,'prepare'), patch.object(self.e,'invocation'):
             with self.assertRaisesRegex(RuntimeError,'complete Actor report'):
                 self.e.actor(1,None)
+
+    def test_actor_snapshots_portable_hook_links(self):
+        h = self.site.parent/'H'
+        (h/'capabilities').mkdir(parents=True)
+        (h/'orchestrator.md').touch()
+        (h/'hook-settings').write_text('{"hooks":{}}')
+        settings = h/'settings.json'
+        settings.symlink_to(self.site)
+        base = self.e.storage(2)
+        base.mkdir(parents=True)
+        with patch.object(self.e, 'prepare'), patch.object(self.e, 'invocation'):
+            with self.assertRaisesRegex(ValueError, 'settings.json'):
+                self.e.actor(2, h)
+            self.assertFalse((base/'h-used').exists())
+            settings.unlink()
+            settings.symlink_to('hook-settings')
+            with self.assertRaisesRegex(RuntimeError, 'complete Actor report'):
+                self.e.actor(2, h)
+        self.assertEqual((base/'h-used/settings.json').readlink(), Path('hook-settings'))
 
     def test_stage_auth_and_reproducible_command(self):
         with patch.dict(os.environ, {'BOOTSTRAP_OPENAI_API_KEY':'private-proposer',

@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT.parent / 'harness'))
-from validate import container_cli, ensure_image, mount, network_args, remove, successful_scripts, validate, validation_scripts
+from validate import container_cli, ensure_image, mount, network_args, remove, successful_scripts, validate, validation_inventory
 
 @dataclass(frozen=True)
 class Layout:
@@ -100,6 +100,10 @@ def verify_experience(inputs, *, round_record=False):
         task = Path(row['task'])
         for name in ('original-instruction.md', 'actor-prompt.txt'):
             require(task / name)
+        if 'verification' in row:
+            require(row['verification'], directory=True)
+        if 'activity' in row:
+            require(row['activity'])
         if round_record:
             for field in ('reference_images', 'provided_resources', 'generated_workspace'):
                 require(row[field], directory=True)
@@ -359,7 +363,12 @@ def validation_artifacts(run: Path, mode='bootstrap'):
     reports = sorted((run / 'validation').glob('*/result.json'))
     matching = [p for p in reports if same_library(h, p.parent / 'h-snapshot')]
     skills = h / 'capabilities'
-    coverage = {script: [] for script in validation_scripts(skills)}
+    error = None
+    try:
+        inventory = validation_inventory(h)
+    except (OSError, ValueError) as exc:
+        inventory, error = {}, str(exc)
+    coverage = {script: [] for script in sorted(inventory)}
     preflight = False
     for path in matching:
         result = json.loads(path.read_text())
@@ -370,11 +379,12 @@ def validation_artifacts(run: Path, mode='bootstrap'):
         if result.get('execution_exit_code') != 0 or not log.is_file():
             continue
         for script in coverage.keys() & successful_scripts(log):
-            target = skills / script
-            if not target.is_file() or not target.resolve().is_relative_to(skills.resolve()):
+            root, target = inventory[script]
+            if not target.is_file() or not target.resolve().is_relative_to(root.resolve()):
                 continue
             coverage[script].append(str(path.relative_to(run)))
-    return {layout.harness: (h / 'orchestrator.md').is_file() and skills.is_dir(),
+    return {**({'validation_error': error} if error else {}),
+            layout.harness: not error and (h / 'orchestrator.md').is_file() and skills.is_dir(),
             Path(layout.report).stem: (run / 'workspace' / layout.report).is_file(),
             'validation_reports': [str(p.relative_to(run)) for p in reports],
             'matching_validation_reports': [str(p.relative_to(run)) for p in matching],

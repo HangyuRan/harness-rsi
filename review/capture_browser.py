@@ -24,6 +24,12 @@ DOM_PROBE = """(nodes, properties) => nodes.slice(0, 10).map(node => {
 PAGE_PROBE = """() => ({
     viewport: {width: innerWidth, height: innerHeight},
     document: {width: document.documentElement.scrollWidth, height: document.documentElement.scrollHeight},
+    horizontal_overflow_px: Math.max(0, document.documentElement.scrollWidth - innerWidth),
+    broken_images: (() => {
+        const images = Array.from(document.images).filter(img => !img.complete || img.naturalWidth === 0);
+        return {count: images.length, sources: images.slice(0, 10).map(img => img.getAttribute('src') || img.currentSrc)};
+    })(),
+    visible_text_length: (document.body?.innerText ?? '').trim().length,
     scroll: {x: scrollX, y: scrollY},
     fonts: Array.from(document.fonts, face => ({
         family: face.family, weight: face.weight, style: face.style, status: face.status

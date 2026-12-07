@@ -1,4 +1,5 @@
 """Capture a saved site in the review container, with no external network."""
+from collections import Counter
 import json
 from pathlib import Path
 import struct
@@ -89,9 +90,14 @@ def capture():
                 metrics = json.loads(browser_report.read_text())
                 for row in metrics['cases']:
                     if row['name'] in report['views']:
+                        view = report['views'][row['name']]
+                        for key in ('document', 'horizontal_overflow_px', 'broken_images', 'visible_text_length'):
+                            if key in row:
+                                view[key] = row[key]
+                        view['diagnostics'] = dict(Counter(item['type'] for item in row['diagnostics']))
                         matches = row.get('selectors', {}).get('title', {}).get('matches', [])
                         if matches:
-                            report['views'][row['name']]['title'] = matches[0].get('text', '')
+                            view['title'] = matches[0].get('text', '')
             if run.returncode == 0 and len(report['views']) == len(CASES):
                 report['result'] = 'captured'
             else:

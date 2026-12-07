@@ -278,7 +278,11 @@ class Experiment:
             if h and not (base/'h-used').exists():
                 with tempfile.TemporaryDirectory(dir=base) as tmp:
                     candidate = Path(tmp)/'H'
-                    shutil.copytree(h, candidate)
+                    with_hooks = any(os.path.lexists(h/name) for name in ('settings.json', 'hooks'))
+                    shutil.copytree(h, candidate, symlinks=with_hooks)
+                    if with_hooks:
+                        from harness.validate import validation_scripts
+                        validation_scripts(candidate)
                     candidate.rename(base/'h-used')
         site = self.site_file(batch, base/'h-used' if h else None)
         report = base/'results/report.json'
@@ -345,6 +349,7 @@ class Experiment:
         if not inputs:
             r1 = self.storage(1)
             if self.preview or not (staged/'index.json').is_file():
+                self.review(1, evidence_only=True)
                 self.invocation(base,[sys.executable,ROOT/'proposer/stage_inputs.py','--report',r1/'results/report.json',
                                       '--instructions',r1/'datasets/task-inputs','--output',staged])
         self.invocation(base,[sys.executable,PROPOSER,'--inputs',staged,'--output',run,'--config',cfg,
@@ -372,7 +377,11 @@ class Experiment:
                 print(f'Using completed Evolution {run}')
                 return
             freeze(config, json_text(self.proposer_config()))
-            batches = {n: self.batch(n) for n in range(1, number+1)}
+        batches = {n: self.batch(n) for n in range(1, number+1)}
+        if self.preview or not inputs.exists():
+            for n in batches:
+                self.review(n, evidence_only=True)
+        if not self.preview:
             prepare(self.root, number, inputs, batches)
         if prepare_only:
             command.append('--prepare-only')
@@ -394,17 +403,34 @@ class Experiment:
                               '--output',base/f'evaluation-{profile}','--tasks',base/'tasks.txt',
                               '--check' if check else '--run'], private=credentials)
 
-    def review(self, batch, h=None, capture=True, no_h=False):
+    def review(self, batch, h=None, capture=True, no_h=False, *, evidence_only=False):
         base = self.storage(batch)
+        tasks = []
+        if evidence_only:
+            from review.export import capture_complete
+            review = base/'review'
+            ids = self.batch(batch)
+            tasks = [name for name in ids
+                     if not (review/'review-evidence'/name/'activity.json').is_file()
+                     or not capture_complete(review/'review-captures'/name)]
+            if not tasks:
+                return
+            if not self.preview:
+                from proposer.stage_evolution import terminal_report
+                terminal_report(base, ids)
         if (base/'h-source.json').exists():
             h = base/'h-used' if load(base/'h-source.json') else None
-        else:
+        elif not evidence_only:
             h = self.h(batch, h, no_h)
         cmd = [self.paths['benchmark_python'],'-m','review.export','--results',base/'results',
                '--inputs',base/'datasets','--model',self.actor_settings(batch)['model'],'--output',base/'review']
         if h:
             cmd += ['--skills',h/'capabilities']
-        if capture and self.config['review']['capture_deployment']:
+        if evidence_only:
+            cmd.append('--evidence-only')
+            for name in tasks:
+                cmd += ['--task', name]
+        if evidence_only or (capture and self.config['review']['capture_deployment']):
             cmd += ['--capture','--image',self.site['container']['image'],'--image-archive',self.paths['image_archive']]
             if self.site['container']['engine'] == 'podman':
                 cmd += ['--podman-dir',self.paths['cpu_container_store']]
@@ -505,8 +531,10 @@ def execute(e, options):
         e.bootstrap(None)
         e.actor(2,e.h(2))
         if e.config['review']['after_sequence']:
-            e.review(1,None)
-            e.review(2,e.h(2))
+            for n in (1, 2):
+                if e.config['review']['capture_deployment']:
+                    e.review(n, evidence_only=True)
+                e.review(n, e.h(n), capture=False)
 
 
 def main():

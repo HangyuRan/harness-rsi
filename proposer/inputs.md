@@ -4,6 +4,8 @@ Read `index.json` for the eight tasks in recorded run order. Each task directory
 
 The original Actor stream and native Claude Code JSONL are both included for each attempt. The index also locates the receipt, temporary artifacts and file history. `round1-run-record.json` contains the original summary record. Its host paths are historical. Use `index.json` to find the files in this container.
 
+When review evidence is available, the task's `verification` index entry points to `experience/<id>/verification/`. Start with `review-summary.json` for the deployment mode (`start.sh` or static fallback), outcome and available views. If deployment fails before the browser starts, the summary and logs can be the only evidence. Successful captures include the rendered desktop, tablet and mobile PNGs. New captures report document size, horizontal overflow in pixels, broken image count and sources (up to ten), visible text length and diagnostic counts per viewport. `capture.json` contains the individual browser diagnostics. The `activity` entry points to `experience/<id>/activity.json` for per-attempt tool counts, capability calls, errors and repeated commands. Evolution uses these same relative paths under `new_experience/` and `memory/round-NN/`.
+
 The Capability Contract Schema is `contract.schema.json`.
 
 ## Validate H0 in the Actor image
@@ -28,6 +30,24 @@ test -s report.txt
 ```
 
 Each fixture result lists `executed_scripts` and `untested_scripts`. The runner combines successful fixtures against the final H0 snapshot and records their result paths under each script in `artifacts.script_coverage`. The remaining paths appear in `artifacts.untested_scripts`. A failed child invocation or fixture contributes no successful coverage for that invocation. All declared file entry points and generated scripts must have a successful invocation before Round 2. If you change H0, repeat the necessary fixtures on the final revision. Use explicit calls for imported helpers, and use a shebang and executable bit for programs requiring an interpreter other than Python, Bash, or Node.
+
+## Harness Hooks (Optional)
+
+`H/settings.json` mounts read-only at `/root/.claude/settings.json` and `H/hooks/` at `/workspace/.claude/hooks/` when present. See `hooks.schema.json`. The `hooks` object is the only top-level key. It accepts `PreToolUse`, `PostToolUse`, `Stop` and `UserPromptSubmit`. Each event contains matcher entries with an optional string `matcher` and a nonempty list of command hooks. Use a literal script path under `/workspace/.claude/hooks/` or `/workspace/.claude/skills/<cap>/`. Every command hook must specify an integer `timeout` from 1 to 60 seconds, inclusive.
+
+```json
+{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"python3 /workspace/.claude/hooks/check.py","timeout":5}]}]}}
+```
+
+Claude Code 2.1.221 passes a JSON object on stdin. The tested events included `hook_event_name`, `session_id`, `transcript_path`, `cwd` and `permission_mode`. Both tool events included `tool_name`, `tool_input` and `tool_use_id`. These responses were observed with the real CLI and a local model fixture.
+
+| Event | Hook output and exit status | Next model request |
+| --- | --- | --- |
+| PreToolUse | Exit 0, empty stderr, stdout `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"reason"}}` | The denied tool did not run. Its `tool_result` contained the reason and `is_error: true`. Exit 0 with empty streams allowed the next tool call. |
+| PostToolUse | Read the result from `tool_response`. Exit 0, empty stderr, stdout `{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"feedback"}}`. | The successful tool result and a separate system-reminder text containing the feedback arrived together. |
+| Stop | On `stop_hook_active: false`, write the feedback to stderr, leave stdout empty and exit 2. On the next Stop, `stop_hook_active` was true. | The first Stop delivered the feedback to the model. Exit 0 with empty streams on the second Stop let the session finish. |
+
+To record coverage, pipe representative stdin JSON to `python3 /workspace/.claude/hooks/check.py` or `validate-script hooks/check.sh` in a validation fixture. Assert the output and exit status for the event you exercise. Every inventoried `hooks/<path>` needs a successful invocation on the final H. For a Stop hook that exits 2 to block, exercise the exit-0 release path as well.
 
 ## Actor Task Clock
 

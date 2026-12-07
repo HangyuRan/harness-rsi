@@ -5,7 +5,7 @@ import tempfile
 from pathlib import Path
 
 from proposer.runner import same_library
-from proposer.stage_inputs import archive_tree, reuse_file, stage
+from proposer.stage_inputs import archive_tree, reuse_file, review_files, stage, stage_review
 
 
 def load(path):
@@ -35,14 +35,19 @@ def completed_output(root, number):
     return h, report
 
 
-def experience_source(root, number, latest, expected):
-    directory = root / f'round-{number:02}'
-    report = directory / 'results/report.json'
-    rows = load(report)
+def terminal_report(directory, expected):
+    rows = load(directory / 'results/report.json')
     if ((directory / 'tasks.txt').read_text().splitlines() != expected
             or [row['id'] for row in rows] != expected or not expected
             or any(row['status'] not in {'success', 'failed', 'timeout'} for row in rows)):
-        raise ValueError(f'Round {number} needs a terminal report matching the configured task list')
+        raise ValueError(f'{directory.name} needs a terminal report matching the configured task list')
+    return rows
+
+
+def experience_source(root, number, latest, expected):
+    directory = root / f'round-{number:02}'
+    report = directory / 'results/report.json'
+    rows = terminal_report(directory, expected)
     # Historical E1 already exists in the Bootstrap input archive. Each later
     # evolution archives its own new experience before it becomes history.
     archived = None
@@ -71,14 +76,23 @@ def experience_source(root, number, latest, expected):
 
 
 def stage_round(info, target):
+    review = Path(info['round_directory']) / 'review'
     if not info['experience_archive']:
         stage(Path(info['report']), Path(info['instructions']), target,
-              Path(info['datasets']), expected_ids=info['tasks'], experience_only=True)
+              Path(info['datasets']), review=review, expected_ids=info['tasks'], experience_only=True)
         return
     source = Path(info['experience_archive'])
     target.mkdir()
-    extra = archive_tree(source / 'experience', target / 'experience')
-    reuse_file(source / 'index.json', target / 'index.json')
+    index = load(source / 'index.json')
+    evidence = {row['id']: review_files(review, row['id']) for row in index}
+    # A new capture replaces the entire previous set, so a partial or failed
+    # deployment never inherits a successful screenshot from an older export.
+    exclude = {f'{key}/{path.parts[0]}' for key, files in evidence.items() for path in files}
+    exclude.update(f'{key}/workspace/.claude/hooks' for key in evidence)
+    extra = archive_tree(source / 'experience', target / 'experience', exclude=exclude)
+    for row in index:
+        stage_review(target, row, evidence[row['id']])
+    dump(target / 'index.json', index)
     record_name = 'round1-run-record.json' if info['round'] == 1 else 'run-record.json'
     reuse_file(source / record_name, target / 'run-record.json')
     preserved = source / 'runtime-links.json'
@@ -128,11 +142,16 @@ def prepare(experiment_root, round_number, inputs, batches):
         tree = Path(scratch) / 'inputs'
         memory = tree / 'memory'
         (memory / 'reports').mkdir(parents=True)
-        shutil.copyfile(schema, tree / 'contract.schema.json')
-        shutil.copytree(current, tree / 'current_h', symlinks=True)
-        for link in (tree / 'current_h').rglob('*'):
-            if link.is_symlink() and not link.resolve(strict=True).is_relative_to(tree / 'current_h'):
+        for path in (schema, schema.with_name('hooks.schema.json')):
+            shutil.copyfile(path, tree / path.name)
+        current_h = tree / 'current_h'
+        shutil.copytree(current, current_h, symlinks=True)
+        for link in current_h.rglob('*'):
+            if link.is_symlink() and (not link.exists() or not link.resolve().is_relative_to(current_h)):
                 raise ValueError(f'Harness symlink must resolve inside current_h: {link}')
+        for path, check in ((current_h / 'settings.json', Path.is_file), (current_h / 'hooks', Path.is_dir)):
+            if path.exists() and not check(path):
+                raise ValueError(f'Invalid optional harness mount: {path}')
         stage_round(collection[-1], tree / 'new_experience')
         rounds = []
         for info, report in zip(collection[:-1], reports):

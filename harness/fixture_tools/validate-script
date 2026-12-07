@@ -10,6 +10,7 @@ import tempfile
 
 TOOLS = Path(__file__).resolve().parent
 SKILLS = Path(os.environ['H_VALIDATION_SKILLS']).resolve()
+HOOKS = Path(os.environ['H_VALIDATION_HOOKS']).resolve() if os.getenv('H_VALIDATION_HOOKS') else None
 RECEIPT = Path(os.environ['H_VALIDATION_EXECUTIONS'])
 
 
@@ -20,11 +21,26 @@ def main():
     direct = None
     if command == 'validate-script':
         if not args:
-            sys.exit('usage: validate-script <capability>/<program> [args ...]')
-        script = (SKILLS / args[0]).resolve(strict=True)
-        relative = script.relative_to(SKILLS)
-        if len(relative.parts) < 2 or not script.is_file():
-            sys.exit('expected a file inside a capability')
+            sys.exit('usage: validate-script <capability>/<program> or hooks/<program> [args ...]')
+        relative = Path(args[0])
+        if relative.is_absolute():
+            # Keep existing absolute capability invocations working as well.
+            if SKILLS in relative.parents:
+                relative = relative.relative_to(SKILLS)
+            elif HOOKS and HOOKS in relative.parents:
+                relative = Path('hooks') / relative.relative_to(HOOKS)
+        if relative.is_absolute() or '..' in relative.parts or len(relative.parts) < 2:
+            sys.exit('expected a program inside a capability or hooks/')
+        root, path = SKILLS, SKILLS / relative
+        if HOOKS and relative.parts[0] == 'hooks':
+            hook = HOOKS.joinpath(*relative.parts[1:])
+            if hook.is_file():
+                if path.is_file():
+                    sys.exit('ambiguous program in hooks and capabilities: ' + args[0])
+                root, path = HOOKS, hook
+        script = path.resolve(strict=True)
+        if root not in script.parents or not script.is_file():
+            sys.exit('expected a file inside the mounted tree')
         args[0] = str(script)
         # Use the executable as packaged, including its chosen interpreter.
         if not os.access(str(script), os.X_OK):

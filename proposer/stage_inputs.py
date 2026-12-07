@@ -10,6 +10,8 @@ import tarfile
 import tempfile
 
 HERE = Path(__file__).resolve().parent
+CAPTURE_FILES = ('review-summary.json', 'capture.json', 'server.log', 'browser.log',
+                 'desktop.png', 'tablet.png', 'mobile.png')
 
 
 def instructions_from(source, ids):
@@ -44,6 +46,43 @@ def reuse_file(source, target):
         if error.errno not in (errno.EXDEV, errno.EPERM, errno.EOPNOTSUPP, errno.EMLINK):
             raise
         shutil.copy2(source, target)
+
+
+def review_files(review, key):
+    """Find a task's available offline evidence, including unsuccessful captures."""
+    if Path(key).name != key or key in ('', '.', '..'):
+        raise ValueError(f'Invalid review task identifier: {key}')
+    root = review.parent.resolve() / review.name
+    if not root.exists() and not root.is_symlink():
+        return {}
+    paths = [(Path('review-captures') / key / name, Path('verification') / name)
+             for name in CAPTURE_FILES]
+    paths.append((Path('review-evidence') / key / 'activity.json', Path('activity.json')))
+    found = {}
+    for relative, destination in paths:
+        path = root / relative
+        resolved = path.resolve()
+        if not resolved.is_relative_to(root):
+            raise ValueError(f'File points outside the review directory: {path}')
+        if resolved.is_file():
+            found[destination] = resolved
+        elif path.exists() or path.is_symlink():
+            raise ValueError(f'Expected a regular review file: {path}')
+    return found
+
+
+def stage_review(data, row, files):
+    task = Path('experience') / row['id']
+    if (data / task).is_symlink():
+        raise ValueError(f'Expected a task directory in the experience archive: {task}')
+    for relative, source in files.items():
+        dest = task / relative
+        (data / dest.parent).mkdir(exist_ok=True)
+        reuse_file(source, data / dest)
+        if relative.parent == Path('verification'):
+            row['verification'] = str(dest.parent)
+        else:
+            row['activity'] = str(dest)
 
 
 def archive_tree(source, target, *, exclude=(), materials_root=None, sandbox_mounts=()):
@@ -109,7 +148,7 @@ def archive_tree(source, target, *, exclude=(), materials_root=None, sandbox_mou
     return skipped
 
 
-def stage(report, source, output, datasets=None, *, experience_only=False, expected_ids=None):
+def stage(report, source, output, datasets=None, *, review=None, experience_only=False, expected_ids=None):
     rows = json.loads(report.read_text())
     order = [row['id'] for row in rows]
     ids = set(order)
@@ -118,6 +157,8 @@ def stage(report, source, output, datasets=None, *, experience_only=False, expec
     if expected_ids is not None and order != list(expected_ids):
         raise ValueError(f'Task order in {report} differs from the configured round')
     instructions = instructions_from(source, ids)
+    if review is None:
+        review = report.parent.parent / 'review'
     if datasets is None and source.is_dir() and (source.parent / 'webpage').is_dir():
         datasets = source.parent
     if output.exists():
@@ -183,23 +224,26 @@ def stage(report, source, output, datasets=None, *, experience_only=False, expec
                     'file_history': saved('file-history'),
                 })
             site.mkdir()
-            capture_tree(original_site, site, exclude=('CLAUDE.md', '.claude/skills'), mounts=mounts)
+            capture_tree(original_site, site, exclude=('CLAUDE.md', '.claude/skills', '.claude/hooks'), mounts=mounts)
             materials = site
             if datasets is not None:
                 materials = task
                 for folder in ('prototypes', 'resources'):
                     capture_tree(datasets / 'webpage' / key / folder, task / folder, materials=True)
-            index.append({'id': key, 'task': str(task.relative_to(data)), 'attempts': attempts,
-                          'reference_images': str((materials / 'prototypes').relative_to(data)),
-                          'provided_resources': str((materials / 'resources').relative_to(data)),
-                          'generated_workspace': str(site.relative_to(data))})
+            entry = {'id': key, 'task': str(task.relative_to(data)), 'attempts': attempts,
+                     'reference_images': str((materials / 'prototypes').relative_to(data)),
+                     'provided_resources': str((materials / 'resources').relative_to(data)),
+                     'generated_workspace': str(site.relative_to(data))}
+            stage_review(data, entry, review_files(review, key))
+            index.append(entry)
         if experience_only:
             reuse_file(report, data / 'run-record.json')
             if special:
                 (data / 'runtime-links.json').write_text(json.dumps(special, indent=2) + '\n')
         else:
             shutil.copyfile(report, data / 'round1-run-record.json')
-            shutil.copyfile(HERE.parent / 'harness/contract.schema.json', data / 'contract.schema.json')
+            for schema in ('contract.schema.json', 'hooks.schema.json'):
+                shutil.copyfile(HERE.parent / 'harness' / schema, data / schema)
             shutil.copyfile(HERE / 'inputs.md', data / 'README.md')
         (data / 'index.json').write_text(json.dumps(index, indent=2) + '\n')
         data.rename(output)
@@ -211,7 +255,8 @@ if __name__ == '__main__':
     parser.add_argument('--instructions', type=Path, required=True,
                         help='Prepared task-inputs directory, original actor-inputs directory, or dataset tar')
     parser.add_argument('--datasets', type=Path, help='Prepared root containing webpage/<id>/; inferred beside task-inputs')
+    parser.add_argument('--review', type=Path, help='Offline review export (defaults to the round review directory)')
     parser.add_argument('--output', type=Path, required=True, help='New staged input directory')
     args = parser.parse_args()
-    stage(args.report.resolve(), args.instructions.resolve(), args.output.resolve(), args.datasets)
+    stage(args.report.resolve(), args.instructions.resolve(), args.output.resolve(), args.datasets, review=args.review)
     print(args.output.resolve())

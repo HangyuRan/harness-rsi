@@ -9,6 +9,7 @@ import sys
 import threading
 
 _skills = Path(os.environ['H_VALIDATION_SKILLS']).resolve()
+_hooks = Path(os.environ['H_VALIDATION_HOOKS']).resolve() if os.getenv('H_VALIDATION_HOOKS') else None
 _output = Path(os.environ['H_VALIDATION_PROFILE']) / str(os.getpid())
 _seen = set()
 
@@ -18,6 +19,8 @@ def script_name(filename):
     if filename.startswith('<'):
         return None
     path = Path(filename).resolve()
+    if _hooks in path.parents:
+        return 'hooks/' + path.relative_to(_hooks).as_posix()
     if _skills not in path.parents:
         return None
     rel = path.relative_to(_skills)
