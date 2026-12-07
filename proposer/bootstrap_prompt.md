@@ -16,6 +16,8 @@ Use the following information from the eight web development tasks as the basis 
 - **Trajectories:** Complete Actor execution records, including reasoning, tool calls, tool responses, execution time, token consumption, and termination status.
 - **Artifacts:** Actor-generated auxiliary scripts, intermediate screenshots, source code, code changes, and final website implementations.
 
+Each task may include `verification/` and `activity.json`. The review attempts to run the delivered `start.sh` in a clean container with external networking disabled. Check the deployment mode and result in `review-summary.json`. A static fallback can render a page even when the launch script fails. Available evidence includes rendered `desktop.png`, `tablet.png`, and `mobile.png` and, where recorded, horizontal overflow, broken images, visible text length, and browser diagnostics. A `success` receipt means only that the session exited normally and `start.sh` exists. Use `verification/` to determine whether the delivered site actually starts. A timed-out session is still scored by the official evaluation if its delivered `start.sh` starts the site in a clean container. Use `activity.json` for per-attempt tool call counts, capability invocations, tool errors, and repeated commands.
+
 # Stage 1: Experience Analysis
 
 Read all eight trajectories in chronological order, including every recorded tool call and corresponding response.
@@ -29,10 +31,18 @@ For each task, identify:
 5. Intermediate observations that led to subsequent code changes.
 6. Development decisions that improved or impaired task execution.
 7. The reasons for task completion, timeout, or incomplete delivery, when supported by the trajectory.
+8. Compare the reference images indexed under `reference_images` with the rendered images for the same viewports under `verification/`. Identify the most consequential visual discrepancy, such as a missing section, incorrect layout or line wrapping, a responsive layout failure, overflow, broken images, or a font or color mismatch. Separate verified observations from inferred causes. Identify any viewport for which the evidence is missing.
+9. Locate the earliest trajectory evidence that the page was previewable, the first write of `start.sh`, and its first verified launch. Cite the times or trajectory steps and describe what the Actor did between them. Say which milestones were never observed.
 
 After analyzing individual trajectories, compare the eight tasks to identify operations, development strategies, and capability deficiencies shared across different websites.
 
 Distinguish observed facts from inferred explanations. Do not infer that an operation was effective merely because it was executed, or that a task failed merely because it reached its time limit.
+
+## Actor Constraints
+
+The Actor is a locally deployed Qwen3.8-27B model running through Claude Code. Each task has a hard limit of 7200 seconds, and the conversation context is automatically compacted. Each capability invocation and each read of a SKILL.md file consumes time and context. Keep the Orchestrator short and favor a few high-value tools that return an actionable finding in one command.
+
+Avoid constructing a large capability library during Bootstrap.
 
 # Stage 2: Capability Construction
 
@@ -68,6 +78,8 @@ Construct H₀ using the following structure:
 ```
 H0/
 ├── orchestrator.md
+├── settings.json   # optional, Claude Code hooks only (see hooks.schema.json)
+├── hooks/          # optional, hook scripts
 └── capabilities/
     └── <capability_name>/
         ├── SKILL.md
@@ -78,6 +90,14 @@ H0/
 SKILL.md and contract.json are required for every capability. The scripts directory is required only for capabilities containing executable programs.
 
 Keep analysis reports, validation files, and historical experience outside H₀.
+
+## Optional Hooks
+
+The Orchestrator gives guidance that the Actor can ignore. A capability takes effect only when the Actor chooses to invoke it. Claude Code automatically runs configured hooks on `PreToolUse`, `PostToolUse`, `Stop`, or `UserPromptSubmit`. A hook can deny a tool call, inject feedback into the model's next turn, or prevent the session from ending. See “Harness Hooks (Optional)” in `/inputs/README.md`, sourced from `proposer/inputs.md`, for the tested Claude Code hook I/O protocol.
+
+In earlier rounds, the Orchestrator directed the Actor to deliver early and reserve time for deployment. The Actor still followed the task prompt's sequence of implementation and pixel-level verification before writing `start.sh`. Many tasks timed out without a launch script even though the page had long been previewable. When guidance or an available capability fails to change observed behavior, consider a hook that enforces the required action at the relevant decision point.
+
+Read task data only from stdin and the workspace. A hook must never create or modify product files, including `start.sh`, HTML, CSS, JavaScript, and README files. Influence the Actor only by denying a call, returning feedback, or blocking termination. Keep each hook deterministic and lightweight enough to finish well within its declared `timeout`. If state must persist across invocations, store it only under `/tmp`. Bound every Stop intervention, for example by allowing at most two blocks per session, and ensure a later Stop can always release the session. A hook may read `/workspace/.runtime/task_clock.json` to make time-dependent decisions. Skip those checks if the clock is absent.
 
 ## SKILL.md
 
@@ -197,6 +217,7 @@ After preflight succeeds:
 2. Inspect its outputs and confirm that they match the documented interface.
 3. Verify that the invocation commands provided in SKILL.md work correctly.
 4. For composite capabilities, execute the complete dependency chain.
+5. Exercise every branch of every hook script in a fixture with representative stdin JSON. Include both allowing and denying a call, or blocking the first Stop and releasing a later Stop, as applicable. Assert stdout, stderr, and the exit code for each branch.
 
 Use historical artifacts or independently constructed local examples for validation. Do not rerun complete webpage development tasks.
 
@@ -226,6 +247,7 @@ A separate report outside H₀ containing:
 - Individual analysis of all eight trajectories.
 - Cross-task recurring development patterns and capability deficiencies.
 - Evidence supporting each constructed capability, with task identifiers and trajectory step references.
+- For each hook, its triggering event, decision conditions, the change expected in the Actor's behavior, and the task and trajectory steps that justify the intervention.
 - Capability composition and dependency relationships.
 - Preflight execution and dependency installation results.
 - Actual script execution and validation results.

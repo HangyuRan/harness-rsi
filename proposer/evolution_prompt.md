@@ -36,6 +36,8 @@ Each task includes its original dataset instruction and the prompt actually sent
 
 Both the original Actor stream and native Claude Code JSONL records are available for each recorded attempt. The task index also locates execution receipts, temporary artifacts, file history, reference images, provided resources, and generated workspaces.
 
+Each task may include `verification/` and `activity.json`. The review attempts to run the delivered `start.sh` in a clean container with external networking disabled. Check the deployment mode and result in `review-summary.json`. A static fallback can render a page even when the launch script fails. Available evidence includes rendered `desktop.png`, `tablet.png`, and `mobile.png` and, where recorded, horizontal overflow, broken images, visible text length, and browser diagnostics. A `success` receipt means only that the session exited normally and `start.sh` exists. Use `verification/` to determine whether the delivered site actually starts. A timed-out session is still scored by the official evaluation if its delivered `start.sh` starts the site in a clean container. Use `activity.json` for per-attempt tool call counts, capability invocations, tool errors, and repeated commands.
+
 The `run-record.json` file contains the recorded execution summary. Its original host paths are historical. Resolve task files using the paths in the corresponding input index, relative to the directory containing that index.
 
 The available experience provides observations of the development process and its resulting artifacts. Analyze the harness using these observations and the task requirements.
@@ -190,6 +192,8 @@ For each task, identify:
 7. Development requirements insufficiently supported by the current harness.
 8. Development strategies and decisions that improved or impaired task progress.
 9. Factors contributing to task completion, timeout, or incomplete delivery, when supported by the available evidence.
+10. Compare the reference images indexed under `reference_images` with the rendered images for the same viewports under `verification/`. Identify the most consequential visual discrepancy, such as a missing section, incorrect layout or line wrapping, a responsive layout failure, overflow, broken images, or a font or color mismatch. Separate verified observations from inferred causes. Identify any viewport for which the evidence is missing.
+11. Locate the earliest trajectory evidence that the page was previewable, the first write of `start.sh`, and its first verified launch. Cite the times or trajectory steps and describe what the Actor did between them. Say which milestones were never observed.
 
 After analyzing individual trajectories, compare the tasks to identify recurring development patterns, effective capability usage, capability deficiencies, and limitations of the current orchestration strategy.
 
@@ -198,6 +202,12 @@ Analyze the observable effects of development operations and capability usage on
 Assess capability usefulness through its actual contribution to development. Consider the applicable development situations when interpreting capability usage and non-usage.
 
 Use Historical Memory when additional evidence is needed to understand the current harness or evaluate an evolution opportunity.
+
+## Actor Constraints
+
+The Actor is a locally deployed Qwen3.8-27B model running through Claude Code. Each task has a hard limit of 7200 seconds, and the conversation context is automatically compacted. Each capability invocation and each read of a SKILL.md file consumes time and context. Keep the Orchestrator short and favor a few high-value tools that return an actionable finding in one command.
+
+Use `activity.json` to identify capabilities that were never invoked, or whose invocations frequently produced tool errors with no visible improvement in `verification/`. Remove, merge, or rewrite those capabilities and explain the evidence for each decision in the evolution report.
 
 # Stage 2: Harness Evolution
 
@@ -244,6 +254,8 @@ Maintain the existing host-independent harness structure:
 ```text
 H/
 ├── orchestrator.md
+├── settings.json   # optional, Claude Code hooks only (see hooks.schema.json)
+├── hooks/          # optional, hook scripts
 └── capabilities/
     └── <capability_name>/
         ├── SKILL.md
@@ -252,6 +264,14 @@ H/
 ```
 
 SKILL.md and contract.json are required for every capability. The scripts directory is required for capabilities containing executable programs.
+
+### Optional Hooks
+
+The Orchestrator gives guidance that the Actor can ignore. A capability takes effect only when the Actor chooses to invoke it. Claude Code automatically runs configured hooks on `PreToolUse`, `PostToolUse`, `Stop`, or `UserPromptSubmit`. A hook can deny a tool call, inject feedback into the model's next turn, or prevent the session from ending. See “Harness Hooks (Optional)” in `/inputs/README.md`, sourced from `proposer/inputs.md`, for the tested Claude Code hook I/O protocol.
+
+In earlier rounds, the Orchestrator directed the Actor to deliver early and reserve time for deployment. The Actor still followed the task prompt's sequence of implementation and pixel-level verification before writing `start.sh`. Many tasks timed out without a launch script even though the page had long been previewable. When guidance or an available capability fails to change observed behavior, consider a hook that enforces the required action at the relevant decision point.
+
+Read task data only from stdin and the workspace. A hook must never create or modify product files, including `start.sh`, HTML, CSS, JavaScript, and README files. Influence the Actor only by denying a call, returning feedback, or blocking termination. Keep each hook deterministic and lightweight enough to finish well within its declared `timeout`. If state must persist across invocations, store it only under `/tmp`. Bound every Stop intervention, for example by allowing at most two blocks per session, and ensure a later Stop can always release the session. A hook may read `/workspace/.runtime/task_clock.json` to make time-dependent decisions. Skip those checks if the clock is absent.
 
 ### SKILL.md
 
@@ -375,6 +395,7 @@ After preflight succeeds:
 2. Inspect their outputs and confirm consistency with the documented interfaces.
 3. Verify the invocation commands provided in SKILL.md.
 4. Execute the complete dependency chains of composite capabilities.
+5. Exercise every branch of every hook script in a fixture with representative stdin JSON. Include both allowing and denying a call, or blocking the first Stop and releasing a later Stop, as applicable. Assert stdout, stderr, and the exit code for each branch.
 
 Construct lightweight fixtures using available task artifacts, historical resources, or independently prepared local examples.
 
@@ -431,6 +452,7 @@ Write `/work/evolution_report.md` containing:
 - Individual analysis of all new task trajectories.
 - Cross-task findings about the current harness.
 - Substantive modifications and their supporting execution evidence, including task identifiers and trajectory references.
+- For each hook, its triggering event, decision conditions, the change expected in the Actor's behavior, and the task and trajectory steps that justify the intervention.
 - Relevant historical evidence consulted.
 - Changes to capability implementations, interfaces, and instructions.
 - Changes to capability composition and dependency relationships.
