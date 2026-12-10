@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 import fcntl
 import json
+import math
 import os
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -173,7 +174,14 @@ class Experiment:
         return path_from(self.config_dir, value) if value else None
 
     def actor_settings(self, batch):
-        return self.config['actor'] | (self.config['vision2web']['actor_overrides'] if batch is None else {})
+        cfg = self.config['actor'].copy()
+        if batch is None:
+            return cfg | self.config['vision2web']['actor_overrides']
+        concurrency = (cfg['gpu_count'] // cfg['tensor_parallel_size']) * cfg['workers_per_replica']
+        waves = math.ceil(len(self.batch(batch)) / concurrency)
+        if waves > 1:
+            cfg['wall_seconds'] *= waves
+        return cfg
 
     def env(self, batch, h, judge=None):
         base, p, c = self.storage(batch), self.paths, self.site['container']

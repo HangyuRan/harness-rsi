@@ -32,7 +32,7 @@ class ControllerTests(unittest.TestCase):
         self.assertIsNone(e.amendment)
         self.assertEqual(e.batch(3), e.order[16:24])
         batches = [e.batch(n) for n in range(1, 11)]
-        self.assertEqual([len(batch) for batch in batches], [8]*4 + [16]*6)
+        self.assertEqual([len(batch) for batch in batches], [8, 8, 8, 16, 16, 16, 16, 16, 16, 8])
         self.assertEqual(sum(batches, []), e.order)
         for n, batch in enumerate(batches, 1):
             self.assertEqual(prepare.selected(prepare.ORDER, n), batch)
@@ -54,6 +54,10 @@ class ControllerTests(unittest.TestCase):
         self.assertIn('round-02',next(s for s in commands if 'round-02/site.env' in s))
         self.assertTrue(all('--evidence-only' in s for s in commands if '--capture' in s))
         self.assertFalse(e.root.exists())
+
+    def test_webuniverse_wall_seconds_scale_with_waves(self):
+        self.assertEqual(self.e.actor_settings(3)['wall_seconds'], 9000)
+        self.assertEqual(self.e.actor_settings(4)['wall_seconds'], 18000)
 
     def test_failed_actor_cannot_start_proposer(self):
         error = subprocess.CalledProcessError(1, 'submit.sh')
