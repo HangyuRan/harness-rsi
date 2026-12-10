@@ -5,13 +5,17 @@ import io
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import pipeline
 from data import prepare
+from proposer.stage_inputs import stage
+from review.report import collect, write_json
 
 
 class ControllerTests(unittest.TestCase):
@@ -55,9 +59,130 @@ class ControllerTests(unittest.TestCase):
         self.assertTrue(all('--evidence-only' in s for s in commands if '--capture' in s))
         self.assertFalse(e.root.exists())
 
-    def test_webuniverse_wall_seconds_scale_with_waves(self):
+    def test_webuniverse_wall_seconds_per_job(self):
         self.assertEqual(self.e.actor_settings(3)['wall_seconds'], 9000)
-        self.assertEqual(self.e.actor_settings(4)['wall_seconds'], 18000)
+        self.assertEqual(self.e.actor_settings(4)['wall_seconds'], 9000)
+
+    def test_large_round_preview(self):
+        e = self.e
+        e.preview = True
+        out = io.StringIO()
+        with redirect_stdout(out), patch('subprocess.check_output') as queue:
+            pipeline.execute(e, pipeline.cli().parse_args(['round', '--batch', '4', '--h', '@evolution']))
+        submits = [shlex.split(line) for line in out.getvalue().splitlines() if 'submit.sh' in line]
+        self.assertEqual(submits, [[str(pipeline.PORTABLE/'submit.sh'),
+                                    str(e.storage(4)/'shards'/name/'site.env')]
+                                   for name in ('shard-01', 'shard-02')])
+        queue.assert_not_called()
+        self.assertFalse(e.root.exists())
+
+    def test_expired_shard_retries_and_requires_terminal_report(self):
+        e = self.e
+        base, ids = e.storage(4), e.batch(4)
+        first, second = (base/'shards'/name for name in ('shard-01', 'shard-02'))
+        job = first/'results/_control/slurm-job-id'
+        job.parent.mkdir(parents=True)
+        job.write_text('123')
+        write_json(first/'results/report.json', [{'id': k, 'status': 'running'} for k in ids[:8]])
+        write_json(second/'results/report.json', [{'id': k, 'status': 'timeout'} for k in ids[8:]])
+        with patch.object(e, 'prepare'), patch.object(e, 'invocation', side_effect=lambda *_: job.write_text('124')) as submit, \
+                patch('subprocess.check_output', return_value=''):
+            with self.assertRaisesRegex(RuntimeError, 'shard-01/results/report.json'):
+                e.actor(4, None)
+        submit.assert_called_once_with(first, [pipeline.PORTABLE/'submit.sh', first/'site.env'])
+        self.assertFalse((base/'results').exists())
+
+    def test_parallel_shards_publish_stageable_round(self):
+        e = self.e
+        base, ids = e.storage(4), e.batch(4)
+        model = e.actor_settings(4)['model']
+        e.paths['benchmark_python'] = Path(sys.executable)
+        datasets = base/'datasets'
+        for key in ids:
+            for folder in ('resources', 'prototypes'):
+                (datasets/'webpage'/key/folder).mkdir(parents=True)
+        (datasets/'selected.txt').write_text('\n'.join(ids) + '\n')
+        h = self.site.parent/'H'
+        (h/'capabilities').mkdir(parents=True)
+        (h/'orchestrator.md').touch()
+        outputs = []
+        invoke = e.invocation
+
+        def submit(directory, command):
+            if command[0] != pipeline.PORTABLE/'submit.sh':
+                return invoke(directory, command)
+            _, site = command   # asynchronous submit.sh takes just the site file
+            env = dict(pair.split('=', 1) for pair in shlex.split(site.read_text()))
+            shard = base/'shards'/f'shard-{len(outputs)+1:02}'
+            self.assertEqual(site, shard/'site.env')
+            self.assertEqual(Path(env['V2W_DATASETS_DIR']), datasets)
+            self.assertEqual(Path(env['V2W_CONFIG']), base/'actor.json')
+            self.assertEqual(Path(env['V2W_H0_DIR']), base/'h-used')
+            self.assertEqual(Path(env['V2W_TASK_LIST']), shard/'tasks.txt')
+            self.assertEqual(pipeline.names(shard/'tasks.txt'), ids[len(outputs)*8:len(outputs)*8+8])
+            output = Path(env['V2W_OUTPUT'])
+            self.assertEqual(output, shard/'results')
+            outputs.append(output)
+            (output/'_control').mkdir(parents=True)
+            (output/'_control/slurm-job-id').write_text(str(len(outputs)))
+
+        def finish(output):
+            projects = {}
+            for key in pipeline.names(output.parent/'tasks.txt'):
+                attempt = output/'_control/attempts'/key/'1'
+                attempt.mkdir(parents=True)
+                for file in ('receipt.json', 'actor-stream.jsonl', 'actor-seconds.txt', 'external-network.log'):
+                    (attempt/file).touch()
+                workspace = output/'webpage/claude_code'/model/key
+                (workspace/'results').mkdir(parents=True)
+                (workspace/'results'/f'{key}.json').touch()
+                (workspace/'serve.sh').touch()
+                (workspace/'start.sh').symlink_to('serve.sh')
+                projects[key] = {'status': 'success', 'attempts': [{'number': 1, 'directory': str(attempt)}]}
+            write_json(output/'_control/experiment.json', {'model': model, 'projects': list(projects)})
+            write_json(output/'_control/state.json', {'projects': projects})
+            write_json(output/'report.json', collect(output, model))
+
+        def queue(*args, **kwargs):
+            self.assertEqual(len(outputs), 2)
+            finish(outputs[0])
+            return '2\n'
+
+        results = (base/'results').resolve()
+        with patch.object(e, 'invocation', side_effect=submit), patch('subprocess.check_output', side_effect=queue), \
+                patch('time.sleep', side_effect=InterruptedError):
+            with self.assertRaises(InterruptedError):
+                e.actor(4, h)
+        self.assertFalse((results/'report.json').exists())
+        # Resume with one completed shard and one job still in the queue.
+        with patch.object(e, 'invocation', side_effect=submit), \
+                patch('subprocess.check_output', side_effect=['2\n', '2\n', '']), \
+                patch('time.sleep', side_effect=lambda _: finish(outputs[1])):
+            e.actor(4, h)
+        report = results/'report.json'
+        rows = pipeline.load(report)
+        # Recover a merge interrupted just before publication of the report.
+        report.unlink()
+        with patch.object(e, 'invocation', side_effect=submit), patch('subprocess.check_output', return_value=''):
+            e.actor(4, h)
+        self.assertEqual(pipeline.load(report), rows)
+        self.assertEqual([row['id'] for row in rows], ids)
+        self.assertEqual(rows, collect(results, model))
+        projects = pipeline.load(results/'_control/state.json')['projects']
+        self.assertEqual(list(projects), ids)
+        self.assertEqual(pipeline.load(results/'_control/experiment.json'), {'model': model, 'projects': ids})
+        self.assertTrue((results/'_control/run.lock').is_file())
+        for i, row in enumerate(rows):
+            key = row['id']
+            attempt = Path(row['attempts'][0]['directory'])
+            self.assertEqual(attempt, results/'_control/attempts'/key/'1')
+            self.assertEqual(projects[key]['attempts'][0]['directory'], str(attempt))
+            for path in (attempt/'external-network.log', Path(row['workspace'])/'start.sh'):
+                self.assertEqual(path, path.resolve())
+                self.assertTrue(path.samefile(outputs[i//8]/path.relative_to(results)))
+        staged = base/'staged'
+        stage(report, staged, datasets, experience_only=True, expected_ids=ids)
+        self.assertEqual([row['id'] for row in pipeline.load(staged/'index.json')], ids)
 
     def test_failed_actor_cannot_start_proposer(self):
         error = subprocess.CalledProcessError(1, 'submit.sh')

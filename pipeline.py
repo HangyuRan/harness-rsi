@@ -4,7 +4,6 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 import fcntl
 import json
-import math
 import os
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -18,13 +17,13 @@ import tempfile
 import time
 import uuid
 from data.prepare import DEFAULT_CONFIG, batch_ids, load_protocol
+from review.report import TERMINAL, write_json
 
 ROOT = Path(__file__).resolve().parent
 ACTOR = ROOT / 'actor'
 PORTABLE = ACTOR / 'local_qwen38/portable_l1'
 PROMPTS = ACTOR / 'vision2web/inference/prompts.py'
 PROPOSER = ROOT / 'proposer/runner.py'
-TERMINAL = {'success', 'failed', 'timeout'}
 
 
 def load(path):
@@ -62,6 +61,85 @@ def names(path):
     if not values or len(values) != len(set(values)) or any(not re.fullmatch(r'[\w.-]+', v) or v in {'.','..'} for v in values):
         raise ValueError(f'Expected unique task identifiers in {path}')
     return values
+
+
+def actor_complete(report, ids):
+    if not report.is_file():
+        return False
+    rows = load(report)
+    return (len(rows) == len(ids) and {row['id'] for row in rows} == set(ids)
+            and all(row['status'] in TERMINAL for row in rows))
+
+
+def recorded_job(path):
+    job = path.read_text().strip().split(';')[0]
+    if not job.isdigit():
+        raise ValueError(f'Invalid job record in {path}')
+    return job
+
+
+def queued_jobs():
+    # Listing our jobs also works after Slurm has purged a completed job.
+    return set(subprocess.check_output(['squeue', '--noheader', '--me', '--format=%A'], text=True).split())
+
+
+def link_result_tree(source, target):
+    """Mirror task artifacts without following links into the host or copying runtime sockets."""
+    source = source.resolve(strict=True)
+
+    def include(path):
+        original = path
+        if path.is_symlink():
+            try:
+                original = path.resolve(strict=True)
+            except (FileNotFoundError, NotADirectoryError, RuntimeError):
+                return False
+            if not original.is_relative_to(source):
+                return False
+            if original.is_dir():
+                return all(parent.resolve() != original for parent in path.parents)
+        if original.is_dir():
+            return True
+        if original.is_file():
+            dest = target/path.relative_to(source)
+            if dest.exists() and original.samefile(dest):
+                return False  # Already published before an interrupted merge.
+            if original == path:
+                return True
+            # os.link on the source alias can hard-link the symlink inode itself.
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            os.link(original, dest)
+        return False
+
+    shutil.copytree(source, target, copy_function=os.link, dirs_exist_ok=True,
+                    ignore=lambda folder, names: [n for n in names if not include(Path(folder)/n)])
+
+
+def merge_actor_shards(shards, results, model):
+    for output, ids in shards.items():
+        if not actor_complete(output/'report.json', ids):
+            raise RuntimeError(f'Slurm exited without a complete Actor report: {output/"report.json"}')
+
+    projects = {}
+    experiment = None
+    for output, ids in shards.items():
+        manifest = load(output/'_control/experiment.json')
+        if manifest.pop('projects') != ids or (experiment is not None and manifest != experiment):
+            raise ValueError(f'Inconsistent Actor experiment in {output}')
+        experiment = manifest
+        state = load(output/'_control/state.json')['projects']
+        for key in ids:
+            attempts = Path('_control/attempts')/key
+            workspace = Path('webpage/claude_code')/model/key
+            for relative in (attempts, workspace):
+                link_result_tree(output/relative, results/relative)
+            record = projects[key] = state[key]
+            for attempt in record['attempts']:
+                attempt['directory'] = str(results/attempts/str(attempt['number']))
+    control = results/'_control'
+    write_json(control/'state.json', {'projects': projects})
+    (control/'run.lock').touch()
+    write_json(control/'experiment.json', experiment | {'projects': list(projects)})
 
 
 @contextmanager
@@ -177,10 +255,6 @@ class Experiment:
         cfg = self.config['actor'].copy()
         if batch is None:
             return cfg | self.config['vision2web']['actor_overrides']
-        concurrency = (cfg['gpu_count'] // cfg['tensor_parallel_size']) * cfg['workers_per_replica']
-        waves = math.ceil(len(self.batch(batch)) / concurrency)
-        if waves > 1:
-            cfg['wall_seconds'] *= waves
         return cfg
 
     def env(self, batch, h, judge=None):
@@ -284,11 +358,14 @@ class Experiment:
         if not self.preview and names(output/'selected.txt') != ids:
             raise ValueError(f'Prepared task list differs from {base}/tasks.txt')
 
-    def site_file(self, batch, h, judge=None):
-        base = self.storage(batch)
+    def site_file(self, batch, h, judge=None, *, shard=None):
+        base = shard or self.storage(batch)
         path = base / ('site.env' if judge is None else f'evaluation-{judge}.env')
         if not self.preview:
-            freeze(path, ''.join(f'{key}={shlex.quote(str(value))}\n' for key,value in self.env(batch,h,judge).items()))
+            env = self.env(batch, h, judge)
+            if shard:
+                env.update(V2W_TASK_LIST=shard/'tasks.txt', V2W_OUTPUT=shard/'results')
+            freeze(path, ''.join(f'{key}={shlex.quote(str(value))}\n' for key,value in env.items()))
         return path
 
     def actor(self, batch, h):
@@ -309,32 +386,68 @@ class Experiment:
                         from harness.validate import validation_scripts
                         validation_scripts(candidate)
                     candidate.rename(base/'h-used')
-        site = self.site_file(batch, base/'h-used' if h else None)
+        h = base/'h-used' if h else None
+        cfg = self.actor_settings(batch)
+        concurrency = (cfg['gpu_count'] // cfg['tensor_parallel_size']) * cfg['workers_per_replica']
+        if batch is not None and len(ids) > concurrency:
+            return self.sharded_actor(batch, h, ids, concurrency, cfg['model'])
+        site = self.site_file(batch, h)
         report = base/'results/report.json'
-        def completed():
-            if not report.is_file():
-                return False
-            rows = load(report)
-            return (len(rows)==len(ids) and {x['id'] for x in rows}==set(ids)
-                    and all(x['status'] in TERMINAL for x in rows))
-        if not self.preview and completed():
+        if not self.preview and actor_complete(report, ids):
             print(f'Using completed Actor stage {base}')
             return
         if not self.preview:
             job_file = base/'results/_control/slurm-job-id'
             if job_file.is_file():
-                job = job_file.read_text().strip().split(';')[0]
-                if not job.isdigit():
-                    raise ValueError(f'Invalid job record in {job_file}')
-                # squeue without -j also works after Slurm has purged a completed job.
-                while job in subprocess.check_output(['squeue','--noheader','--me','--format=%A'],text=True).split():
+                job = recorded_job(job_file)
+                while job in queued_jobs():
                     print(f'Waiting for recorded Slurm job {job}', flush=True)
                     time.sleep(60)
-                if completed():
+                if actor_complete(report, ids):
                     return
         self.invocation(base, [PORTABLE/'submit.sh',site,'--wait'])
-        if not self.preview and not completed():
+        if not self.preview and not actor_complete(report, ids):
             raise RuntimeError(f'Slurm exited without a complete Actor report: {report}')
+
+    def sharded_actor(self, batch, h, ids, concurrency, model):
+        base = self.storage(batch)
+        results = base/'results'
+        if not self.preview and actor_complete(results/'report.json', ids):
+            print(f'Using completed Actor stage {base}')
+            return
+        shards = {}
+        jobs = set()
+        active = None
+        for idx, start in enumerate(range(0, len(ids), concurrency), 1):
+            shard = base/'shards'/f'shard-{idx:02}'
+            output = shard/'results'
+            shard_ids = ids[start:start + concurrency]
+            shards[output] = shard_ids
+            if not self.preview:
+                freeze(shard/'tasks.txt', '\n'.join(shard_ids) + '\n')
+            site = self.site_file(batch, h, shard=shard)
+            job_file = output/'_control/slurm-job-id'
+            if not self.preview:
+                if job_file.is_file():
+                    job = recorded_job(job_file)
+                    if active is None:
+                        active = queued_jobs()
+                    if job in active:
+                        jobs.add(job)
+                        continue
+                if actor_complete(output/'report.json', shard_ids):
+                    continue
+            self.invocation(shard, [PORTABLE/'submit.sh', site])
+            if not self.preview:
+                jobs.add(recorded_job(job_file))
+
+        if not self.preview:
+            while jobs and (active := jobs & queued_jobs()):
+                print(f'Waiting for Slurm jobs {", ".join(sorted(active))}', flush=True)
+                time.sleep(60)
+            merge_actor_shards(shards, results.resolve(), model)
+        self.invocation(base, [self.paths['benchmark_python'], '-m', 'review.report', '--results', results,
+                               '--model', model, '--output', results/'report.json'])
 
     def proposer_config(self):
         return self.config['bootstrap'] | {'image':self.site['container']['image']}
