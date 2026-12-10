@@ -48,6 +48,9 @@ class ControllerTests(unittest.TestCase):
                         next(i for i,s in enumerate(commands) if 'stage_inputs.py' in s))
         self.assertLess(next(i for i,s in enumerate(commands) if 'stage_inputs.py' in s),
                         next(i for i,s in enumerate(commands) if 'runner.py' in s))
+        staging = next(s for s in commands if 'stage_inputs.py' in s)
+        self.assertIn(f'--datasets {e.storage(1)}/datasets', staging)
+        self.assertNotIn('--instructions', staging)
         self.assertIn('round-02',next(s for s in commands if 'round-02/site.env' in s))
         self.assertTrue(all('--evidence-only' in s for s in commands if '--capture' in s))
         self.assertFalse(e.root.exists())

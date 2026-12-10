@@ -98,8 +98,7 @@ def verify_experience(inputs, *, round_record=False):
 
     for row in rows:
         task = Path(row['task'])
-        for name in ('original-instruction.md', 'actor-prompt.txt'):
-            require(task / name)
+        require(task / 'actor-prompt.txt')
         if 'verification' in row:
             require(row['verification'], directory=True)
         if 'activity' in row:
@@ -112,9 +111,8 @@ def verify_experience(inputs, *, round_record=False):
         for attempt in row['attempts']:
             if round_record:
                 require(attempt['directory'], directory=True)
-                for field in ('temporary_artifacts', 'file_history'):
-                    if attempt.get(field):
-                        require(attempt[field], directory=True)
+                if attempt.get('temporary_artifacts'):
+                    require(attempt['temporary_artifacts'], directory=True)
             # A failed early attempt can legitimately be missing some records.
             for path in (attempt['actor_stream'], attempt['receipt'], *attempt['native_trajectory']):
                 if path:

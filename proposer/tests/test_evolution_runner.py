@@ -38,8 +38,7 @@ class EvolutionRunnerTests(unittest.TestCase):
             d = self.inputs/group
             exp = d/'experience/task'
             (exp/'task').mkdir(parents=True)
-            for name in ('original-instruction.md','actor-prompt.txt'):
-                (exp/'task'/name).write_text('input')
+            (exp/'task/actor-prompt.txt').write_text('input')
             (exp/'attempts/1').mkdir(parents=True)
             for name in ('stream.jsonl','native.jsonl','receipt.json'):
                 (exp/'attempts/1'/name).write_text('{}\n')

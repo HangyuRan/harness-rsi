@@ -52,9 +52,24 @@ class EvolutionInputs(unittest.TestCase):
                 write(work/'run-result.json',{'status':'completed'})
                 write(work/'workspace'/('bootstrap_report.md' if n==2 else 'evolution_report.md'),f'R{n-1} report')
         r1=self.root/'round-01'
-        stage(r1/'results/report.json',r1/'datasets/task-inputs',self.root/'bootstrap/inputs')
+        stage(r1/'results/report.json',self.root/'bootstrap/inputs',r1/'datasets')
 
     def test_evolution_reuses_archives_and_accumulates_only_past_rounds(self):
+        bootstrap = self.root/'bootstrap/inputs'
+        index = json.loads((bootstrap/'index.json').read_text())
+        row = index[0]
+        attempt = row['attempts'][0]
+        original = row['task']+'/original-instruction.md'
+        history = attempt['directory']+'/file-history'
+        self.assertFalse((bootstrap/original).exists())
+        self.assertFalse((bootstrap/history).exists())
+        self.assertNotIn('file_history', attempt)
+        # Exercise reuse of an archive created before the two removals.
+        write(bootstrap/original, 'original a')
+        write(bootstrap/history/'edit', 'previous version')
+        row['original_instruction'] = original
+        attempt['file_history'] = history
+        write(bootstrap/'index.json', index)
         inputs2=self.root/'evolution/round-02/inputs'
         src=prepare(self.root,2,inputs2,self.ids)
         self.assertEqual(src['current_h'],str(self.root/'round-02/h-used'))
@@ -68,11 +83,16 @@ class EvolutionInputs(unittest.TestCase):
             self.assertFalse(list(inputs.rglob('scores.csv')))
         for d in (inputs2/'new_experience',inputs2/'memory/round-01'):
             for t in json.loads((d/'index.json').read_text()):
+                self.assertNotIn('original_instruction', t)
+                self.assertFalse((d/t['task']/'original-instruction.md').exists())
                 self.assertEqual((d/t['task']/'actor-prompt.txt').read_text(),'prompt '+t['id'])
                 self.assertTrue((d/t['reference_images']/'desktop.jpg').is_file())
                 self.assertTrue((d/t['provided_resources']/'logo.svg').is_file())
                 self.assertTrue((d/t['generated_workspace']/'index.html').is_file())
                 a=t['attempts'][0]
+                self.assertNotIn('file_history', a)
+                self.assertFalse((d/a['directory']/'file-history').exists())
+                self.assertTrue((d/a['temporary_artifacts']/'v2w_prompt_1.txt').is_file())
                 for f in [a['actor_stream'],a['receipt'],*a['native_trajectory']]:
                     self.assertTrue((d/f).is_file())
         self.assertTrue((self.root/'bootstrap/inputs/experience/a/attempts/1/actor-stream.jsonl').samefile(
@@ -174,7 +194,7 @@ class EvolutionInputs(unittest.TestCase):
         write(review/'review-captures/a/review-summary.json', {'result': 'unavailable'})
         write(review/'review-evidence/a/activity.json', {})
         staged = self.root/'bootstrap/explicit'
-        stage(r/'results/report.json', r/'datasets/task-inputs', staged, review=review)
+        stage(r/'results/report.json', staged, r/'datasets', review=review)
         self.assertTrue((staged/'hooks.schema.json').is_file())
         verify_experience(staged)
         rows = json.loads((staged/'index.json').read_text())
@@ -190,7 +210,7 @@ class EvolutionInputs(unittest.TestCase):
         review.mkdir(parents=True)
         (review/'server.log').symlink_to(r/'h-source.json')
         with self.assertRaisesRegex(ValueError, 'review'):
-            stage(r/'results/report.json', r/'datasets/task-inputs', self.root/'unsafe')
+            stage(r/'results/report.json', self.root/'unsafe', r/'datasets')
 
     def test_optional_h_mounts_must_have_the_right_type_and_resolve_inside_h(self):
         used = self.root/'round-02/h-used'

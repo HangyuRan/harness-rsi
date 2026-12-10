@@ -26,7 +26,7 @@ async def prepare(project_name, output):
     workspace.mkdir(parents=True, exist_ok=False)
     engine._copy_project_files(project, workspace)
     logs = output / '_preflight' / project_name
-    for child in ['trace', 'file-history', 'tmp']:
+    for child in ['trace', 'tmp']:
         (logs / child).mkdir(parents=True)
     env = container_env(settings)
     inspect_image(settings, env)

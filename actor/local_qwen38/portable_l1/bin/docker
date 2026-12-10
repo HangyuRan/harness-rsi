@@ -38,8 +38,7 @@ if [[ "${1:-}" == create ]]; then
   fi
   if [[ -n "${V2W_BIND_TRACE:-}" ]]; then extra+=(--volume "$V2W_BIND_TRACE:/root/.claude/projects:rw"); fi
   if [[ -n "${V2W_STREAM_LOG_DIR:-}" ]]; then
-    extra+=(--volume "$V2W_STREAM_LOG_DIR/tmp:/tmp:rw"
-           --volume "$V2W_STREAM_LOG_DIR/file-history:/root/.claude/file-history:rw")
+    extra+=(--volume "$V2W_STREAM_LOG_DIR/tmp:/tmp:rw")
     if [[ -n "${V2W_H0_DIR:-}" ]]; then
       h_root="$(realpath -e -- "$V2W_H0_DIR")"
       h_source() {

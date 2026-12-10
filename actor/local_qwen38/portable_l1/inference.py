@@ -257,7 +257,6 @@ print('container_api_and_browser_passed')"""
     def start_worker(self, name, gpu, workspace, trace, receipt, directory, timeout):
         suffix = f'{self.session}-g{gpu}'
         (directory / 'tmp').mkdir(mode=0o1777)
-        (directory / 'file-history').mkdir()
         env = dict(self.env, V2W_BIND_WORKSPACE=str(workspace), V2W_BIND_TRACE=str(trace),
                    V2W_CONTAINER_SUFFIX=suffix, V2W_DATASETS_DIR=str(self.settings['datasets']),
                    V2W_STREAM_LOG_DIR=str(directory))

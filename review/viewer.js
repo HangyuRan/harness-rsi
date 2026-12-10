@@ -396,7 +396,7 @@ function showFiles(task, body) {
   body.append(bar,table);
   const prefixes = {site:/^workspace\/(?!resources\/|prototypes\/|\.claude\/|logs\/|results\/)/,
     trace:/\/(?:trace\/|actor-|worker\.log|receipt\.json)/, input:/^input\/|^workspace\/(prototypes|resources)\//,
-    tmp:/\/tmp\/|\/file-history\//, all:/.*/};
+    tmp:/\/tmp\//, all:/.*/};
   const draw = (page = 0) => {
     const entries = task.files.filter(f => prefixes[filter.value].test(f[0]) && f[0].toLowerCase().includes(q.value.trim().toLowerCase()));
     table.replaceChildren(element('p',entries.length+' 个匹配文件','hint'));

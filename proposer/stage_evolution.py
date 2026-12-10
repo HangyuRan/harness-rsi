@@ -70,7 +70,6 @@ def experience_source(root, number, latest, expected):
     return {'round': number, 'harness': round_harness(number), 'actor_h_source': recorded_h,
             'tasks': expected,
             'round_directory': str(directory), 'report': str(report),
-            'instructions': str(directory / 'datasets/task-inputs'),
             'datasets': str(directory / 'datasets'),
             'experience_archive': str(archived) if archived else None}
 
@@ -78,8 +77,8 @@ def experience_source(root, number, latest, expected):
 def stage_round(info, target):
     review = Path(info['round_directory']) / 'review'
     if not info['experience_archive']:
-        stage(Path(info['report']), Path(info['instructions']), target,
-              Path(info['datasets']), review=review, expected_ids=info['tasks'], experience_only=True)
+        stage(Path(info['report']), target, Path(info['datasets']),
+              review=review, expected_ids=info['tasks'], experience_only=True)
         return
     source = Path(info['experience_archive'])
     target.mkdir()
@@ -89,6 +88,12 @@ def stage_round(info, target):
     # deployment never inherits a successful screenshot from an older export.
     exclude = {f'{key}/{path.parts[0]}' for key, files in evidence.items() for path in files}
     exclude.update(f'{key}/workspace/.claude/hooks' for key in evidence)
+    for row in index:
+        exclude.add(str(Path(row['task']).relative_to('experience') / 'original-instruction.md'))
+        row.pop('original_instruction', None)
+        for attempt in row['attempts']:
+            exclude.add(str(Path(attempt['directory']).relative_to('experience') / 'file-history'))
+            attempt.pop('file_history', None)
     extra = archive_tree(source / 'experience', target / 'experience', exclude=exclude)
     for row in index:
         stage_review(target, row, evidence[row['id']])

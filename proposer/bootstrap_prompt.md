@@ -21,11 +21,11 @@ Your working directory is `/work/` (read-write). Experimental inputs are mounted
 
 Each task entry in `/inputs/index.json` provides:
 
-- `task`: Contains `actor-prompt.txt` (the exact prompt sent to the Actor) and `original-instruction.md` (dataset metadata/context). Evaluate Actor compliance against `actor-prompt.txt`.
+- `task`: Contains `actor-prompt.txt` (the exact prompt sent to the Actor).
 - `reference_images`: Target viewport prototype screenshots (`prototypes/*.jpg`).
 - `provided_resources`: Supplied task assets (`resources/`).
 - `generated_workspace`: Final `/workspace` files produced by the Actor.
-- `attempts`: Per-attempt execution records, including `actor_stream` (`actor-stream.jsonl`), `native_trajectory` (`trace/*.jsonl`), `receipt` (`receipt.json`), `temporary_artifacts` (`tmp/`), and `file_history`.
+- `attempts`: Per-attempt execution records, including `actor_stream` (`actor-stream.jsonl`), `native_trajectory` (`trace/*.jsonl`), `receipt` (`receipt.json`), and `temporary_artifacts` (`tmp/`).
 - `verification` (when available): Clean offline container verification output. `review-summary.json` records whether the delivered `start.sh` cold-started on port 3000 (`mode`: `start.sh` or `start.sh-foreground`), fell back to a static file server because launch failed or `start.sh` was absent (`mode`: `static`), or rendered nothing (`mode`: `none`), along with rendered `desktop.png`, `tablet.png`, `mobile.png`, document dimensions, `horizontal_overflow_px`, `broken_images`, `visible_text_length`, and browser error counts (`capture.json`, `server.log`, `browser.log`). Note that an attempt `receipt.json` status of `success` only checks normal CLI exit and `start.sh` file presence; actual deployability is determined by `verification/`. Official evaluation scores any workspace whose `start.sh` successfully launches the site in a clean container, regardless of whether the Actor exited normally or timed out.
 - `activity` (when available): `activity.json` summarizing tool call counts, tool errors, repeated commands, and helper script edits.
 

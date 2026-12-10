@@ -74,7 +74,7 @@ def run(root):
     h = root / 'H'
     workspace = root / 'workspace'
     for directory in [h / 'hooks', h / 'capabilities', workspace,
-                      root / 'tmp', root / 'trace', root / 'file-history']:
+                      root / 'tmp', root / 'trace']:
         directory.mkdir(parents=True)
     (h / 'orchestrator.md').write_text('# CPU hook fixture\n')
     (h / 'hooks/record.py').write_text(RECORDER)

@@ -6,36 +6,11 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import tarfile
 import tempfile
 
 HERE = Path(__file__).resolve().parent
 CAPTURE_FILES = ('review-summary.json', 'capture.json', 'server.log', 'browser.log',
                  'desktop.png', 'tablet.png', 'mobile.png')
-
-
-def instructions_from(source, ids):
-    if source.is_dir():
-        found = {}
-        for key in ids:
-            path = source / key / 'original-instruction.md'
-            if not path.is_file():
-                path = source / key / 'instruction.md'
-            found[key] = path.read_bytes()
-        return found
-    found = {}
-    with tarfile.open(source, 'r:*') as archive:
-        for item in archive:
-            parts = Path(item.name).parts
-            if item.isfile() and len(parts) >= 3 and parts[-3] == 'actor-inputs' and parts[-1] == 'instruction.md':
-                key = parts[-2]
-                if key in ids:
-                    found[key] = archive.extractfile(item).read()
-                    if set(found) == ids:
-                        break
-    if set(found) != ids:
-        raise FileNotFoundError(f'Missing original instructions for: {sorted(ids - set(found))}')
-    return found
 
 
 def reuse_file(source, target):
@@ -148,7 +123,7 @@ def archive_tree(source, target, *, exclude=(), materials_root=None, sandbox_mou
     return skipped
 
 
-def stage(report, source, output, datasets=None, *, review=None, experience_only=False, expected_ids=None):
+def stage(report, output, datasets=None, *, review=None, experience_only=False, expected_ids=None):
     rows = json.loads(report.read_text())
     order = [row['id'] for row in rows]
     ids = set(order)
@@ -156,11 +131,8 @@ def stage(report, source, output, datasets=None, *, review=None, experience_only
         raise ValueError('Expected a nonempty report containing distinct task identifiers')
     if expected_ids is not None and order != list(expected_ids):
         raise ValueError(f'Task order in {report} differs from the configured round')
-    instructions = instructions_from(source, ids)
     if review is None:
         review = report.parent.parent / 'review'
-    if datasets is None and source.is_dir() and (source.parent / 'webpage').is_dir():
-        datasets = source.parent
     if output.exists():
         raise FileExistsError(f'Select a fresh staging directory: {output}')
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -188,7 +160,6 @@ def stage(report, source, output, datasets=None, *, review=None, experience_only
             target = data / relative
             task = target / 'task'
             task.mkdir(parents=True)
-            (task / 'original-instruction.md').write_bytes(instructions[key])
             attempts = []
             site = target / 'workspace'
             original_site = report.parent / row['workspace']
@@ -202,7 +173,7 @@ def stage(report, source, output, datasets=None, *, review=None, experience_only
                 if experience_only and not original.resolve().is_relative_to(report.parent.resolve()):
                     raise ValueError(f'Attempt is outside its formal round results: {original}')
                 mounts = ((Path('/workspace'), original_site, site), (Path('/tmp'), original / 'tmp', local / 'tmp'))
-                capture_tree(original, local, mounts=mounts)
+                capture_tree(original, local, exclude=('file-history',), mounts=mounts)
                 prompts = sorted((local / 'tmp').glob('v2w_prompt_*.txt'))
                 if prompts:
                     prompt = task / 'actor-prompt.txt'
@@ -221,7 +192,6 @@ def stage(report, source, output, datasets=None, *, review=None, experience_only
                     'native_trajectory': sorted(str(f.relative_to(data)) for f in (local / 'trace').rglob('*.jsonl')),
                     'receipt': saved('receipt.json'),
                     'temporary_artifacts': saved('tmp'),
-                    'file_history': saved('file-history'),
                 })
             site.mkdir()
             capture_tree(original_site, site, exclude=('CLAUDE.md', '.claude/skills', '.claude/hooks'), mounts=mounts)
@@ -251,11 +221,9 @@ def stage(report, source, output, datasets=None, *, review=None, experience_only
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--report', type=Path, required=True, help='Actor run report in recorded task order')
-    parser.add_argument('--instructions', type=Path, required=True,
-                        help='Prepared task-inputs directory, original actor-inputs directory, or dataset tar')
-    parser.add_argument('--datasets', type=Path, help='Prepared root containing webpage/<id>/; inferred beside task-inputs')
+    parser.add_argument('--datasets', type=Path, help='Prepared root containing webpage/<id>/')
     parser.add_argument('--review', type=Path, help='Offline review export (defaults to the round review directory)')
     parser.add_argument('--output', type=Path, required=True, help='New staged input directory')
     args = parser.parse_args()
-    stage(args.report.resolve(), args.instructions.resolve(), args.output.resolve(), args.datasets, review=args.review)
+    stage(args.report.resolve(), args.output.resolve(), args.datasets, review=args.review)
     print(args.output.resolve())

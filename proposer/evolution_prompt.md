@@ -22,11 +22,11 @@ Your working directory is `/work/` (read-write). All experimental inputs are mou
 
 Each task entry in `new_experience/index.json` (and historical `round-NN/index.json`) provides:
 
-- `task`: Contains `actor-prompt.txt` (exact prompt sent to the Actor) and `original-instruction.md` (dataset context).
+- `task`: Contains `actor-prompt.txt` (the exact prompt sent to the Actor).
 - `reference_images`: Target viewport prototype screenshots (`prototypes/*.jpg`).
 - `provided_resources`: Supplied task assets (`resources/`).
 - `generated_workspace`: Final `/workspace` files produced by the Actor (excluding mounted harness files).
-- `attempts`: Per-attempt records (`actor_stream`, `native_trajectory`, `receipt`, `temporary_artifacts`, `file_history`).
+- `attempts`: Per-attempt records (`actor_stream`, `native_trajectory`, `receipt`, `temporary_artifacts`).
 - `verification` (when available): Clean offline container verification output. `review-summary.json` records whether the delivered `start.sh` cold-started on port 3000 (`mode`: `start.sh` or `start.sh-foreground`), fell back to static hosting because launch failed or `start.sh` was absent (`mode`: `static`), or failed completely (`mode`: `none`), along with rendered `desktop.png`, `tablet.png`, `mobile.png`, document dimensions, `horizontal_overflow_px`, `broken_images`, `visible_text_length`, and browser diagnostic counts (`capture.json`, `server.log`, `browser.log`). An attempt `receipt.json` status of `success` only reflects normal CLI exit and `start.sh` presence; true deployability is established by `verification/`. Official evaluation scores any workspace whose `start.sh` launches the site in a clean container, regardless of whether the Actor exited normally or timed out.
 - `activity` (when available): `activity.json` recording tool call counts, capability invocations, tool errors, repeated commands, and ad-hoc helper edits.
 

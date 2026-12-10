@@ -368,7 +368,7 @@ class Experiment:
             if self.preview or not (staged/'index.json').is_file():
                 self.review(1, evidence_only=True)
                 self.invocation(base,[sys.executable,ROOT/'proposer/stage_inputs.py','--report',r1/'results/report.json',
-                                      '--instructions',r1/'datasets/task-inputs','--output',staged])
+                                      '--datasets',r1/'datasets','--output',staged])
         self.invocation(base,[sys.executable,PROPOSER,'--inputs',staged,'--output',run,'--config',cfg,
                               '--codex-bin',self.paths['codex_bin'],'--image-archive',self.paths['image_archive']],
                         self.container_env(), private='bootstrap')
