@@ -5,7 +5,6 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from inference import Backend
@@ -94,9 +93,7 @@ class TestScheduler(unittest.TestCase):
             scheduler.begin('task', 0)
             attempt = scheduler.state['projects']['task']['attempts'][0]
             directory = Path(attempt['directory'])
-            # Setup occupied 60 seconds before the Docker exec was issued.
-            (directory / 'actor-clock.json').write_text(json.dumps(
-                {'start_timestamp': 1060, 'start_monotonic': 160}))
+            (directory / 'actor-seconds.txt').write_text('12.25')
             (directory / 'receipt.json').write_text('{"status":"infra_error","actor_seconds":0}')
             scheduler.clock = lambda: 172.25
             scheduler.finish('task', forced=True)
@@ -110,10 +107,9 @@ class TestScheduler(unittest.TestCase):
             scheduler = self.scheduler(root, ['task'], backend, self.fail)
             scheduler.begin('task', 0)
             directory = Path(scheduler.state['projects']['task']['attempts'][0]['directory'])
-            (directory / 'actor-clock.json').write_text('{"start_timestamp":1000,"start_monotonic":123}')
             (directory / 'actor-seconds.txt').write_text('')  # Interrupted write from an older worker.
-            with patch('scheduler.time.time', return_value=8199.25):
-                resumed = self.scheduler(root, ['task'], backend, self.fail)
+            (directory / 'receipt.json').write_text('{"actor_seconds":7199.25}')
+            resumed = self.scheduler(root, ['task'], backend, self.fail)
             record = resumed.state['projects']['task']
             self.assertEqual(record['attempts'][0]['actor_seconds'], 7199.25)
             (Path(root) / '_control/retry-task').touch()
@@ -141,18 +137,30 @@ class TestScheduler(unittest.TestCase):
             resumed.begin('task', 0)
             self.assertEqual(backend.calls[-1][2], 7194)
 
-    def test_interruption_before_host_clock_publication_preserves_full_budget(self):
+    def test_interruption_before_actor_stream_preserves_full_budget(self):
         backend = CrashedBackend()
         with tempfile.TemporaryDirectory() as root:
             scheduler = self.scheduler(root, ['task'], backend, self.fail)
             scheduler.clock = lambda: 100
             scheduler.begin('task', 0)
-            directory = Path(scheduler.state['projects']['task']['attempts'][0]['directory'])
-            (directory / 'actor-stream.jsonl').touch()
             scheduler.clock = lambda: 160
             scheduler.finish('task', forced=True)
             scheduler.begin('task', 0)
             self.assertEqual(backend.calls[-1][2], 7200)
+
+    def test_interruption_with_actor_stream_charges_worker_elapsed(self):
+        backend = CrashedBackend()
+        with tempfile.TemporaryDirectory() as root:
+            scheduler = self.scheduler(root, ['task'], backend, self.fail)
+            scheduler.clock = lambda: 100
+            scheduler.begin('task', 0)
+            attempt = scheduler.state['projects']['task']['attempts'][0]
+            (Path(attempt['directory']) / 'actor-stream.jsonl').touch()
+            scheduler.clock = lambda: 112.25
+            scheduler.finish('task', forced=True)
+            self.assertEqual(attempt['actor_seconds_source'], 'worker_elapsed_upper_bound')
+            scheduler.begin('task', 0)
+            self.assertEqual(backend.calls[-1][2], 7187)
 
     def test_surviving_worker_holds_run_lock_until_it_exits(self):
         with tempfile.TemporaryDirectory() as root:

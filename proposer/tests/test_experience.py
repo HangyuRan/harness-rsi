@@ -42,6 +42,7 @@ class EvolutionInputs(unittest.TestCase):
                 rows.append({'id':task, 'status':'success','workspace':str(workspace),
                              'attempts':[{'number':1,'directory':str(attempt)}]})
             write(r/'results/report.json',rows)
+            write(r/'evaluation-official/scores.csv', 'private judge scores')
             if n>=2:
                 work = (self.root / ('bootstrap' if n == 2 else 'evolution/round-02'))/'run'
                 tag = 'H0' if n==2 else 'H'
@@ -61,7 +62,10 @@ class EvolutionInputs(unittest.TestCase):
                          ['contract.schema.json','current_h','hooks.schema.json','memory','new_experience'])
         self.assertEqual(sorted(x.name for x in (inputs2/'memory/round-01').iterdir()),
                          ['experience','index.json','run-record.json'])
-        self.assertTrue((self.root/'bootstrap/inputs/README.md').is_file())
+        self.assertEqual(sorted(p.name for p in (self.root/'bootstrap/inputs').iterdir()),
+                         ['contract.schema.json', 'experience', 'hooks.schema.json', 'index.json', 'round1-run-record.json'])
+        for inputs in (self.root/'bootstrap/inputs', inputs2):
+            self.assertFalse(list(inputs.rglob('scores.csv')))
         for d in (inputs2/'new_experience',inputs2/'memory/round-01'):
             for t in json.loads((d/'index.json').read_text()):
                 self.assertEqual((d/t['task']/'actor-prompt.txt').read_text(),'prompt '+t['id'])

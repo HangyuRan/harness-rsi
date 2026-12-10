@@ -83,6 +83,8 @@ Proposer 使用 `gpt-6.2-sol`、high reasoning、标准服务层、CPU 和 7200 
 | L1 推理 | `./rsi vision2web`，也可附加 `--h /path/to/H` |
 | 官方 L1 评测 | `./rsi evaluate --profile official --check` 检查输入。`./rsi evaluate --profile official` 实际评分 |
 | 复现历史替换裁判 | `./rsi evaluate --profile historical` |
+| 评测正式 WebUniverse 批次 | `./rsi evaluate --batch 1` |
+| 同批次重跑新 H 并评测 | `./rsi round --batch 1 --h /path/to/H --tag h1 && ./rsi evaluate --batch 1 --tag h1` |
 | 第一轮 WebUniverse | `./rsi round --batch 1` |
 | 从第一轮原始经验进行 Bootstrap | `./rsi bootstrap` |
 | 使用已有的独立经验包 | `./rsi bootstrap --inputs /path/to/staged-inputs` |
@@ -97,7 +99,9 @@ Proposer 使用 `gpt-6.2-sol`、high reasoning、标准服务层、CPU 和 7200 
 | 审阅通过后启动独立 Evolution Proposer | `./rsi evolve --round 2` |
 | 后续 Actor 使用上一轮已验证的 Evolution 输出 | `./rsi round --batch 3 --h @evolution` |
 
-`sequence` 等待第一轮任务结束且原始产物已落盘，再提供八道题的原始经验给 Proposer。只有完成回执、生成的 H0、报告以及与最终 H0 对应的验证记录均存在，才进入第二轮。默认在第二轮后导出两轮 HTML，见 `review.after_sequence`。在其他批次上实验由调用方指定 H。WebUniverse 演化数据只用于开发和经验采集，官方裁判入口仅接受 Vision2Web 结果。
+`sequence` 等待第一轮任务结束且原始产物已落盘，再提供八道题的原始经验给 Proposer。只有完成回执、生成的 H0、报告以及与最终 H0 对应的验证记录均存在，才进入第二轮。默认在第二轮后导出两轮 HTML，见 `review.after_sequence`。在其他批次上实验由调用方指定 H。
+
+默认评测 Vision2Web。用 `--batch N` 可对 WebUniverse 批次使用同一裁判。`round`、`evaluate` 和 `review` 使用相同的 `--batch N --tag NAME` 即可重跑、评分和审阅同一组对比结果。Bootstrap 与 Evolution 的输入只取正式轮次的经验和既有 Proposer 产物，裁判分数不进入经验包。
 
 ## Actor、H 与运行生命周期
 
@@ -118,7 +122,7 @@ H/
 
 ## Proposer 隔离与输出
 
-Proposer 使用独立容器、空的 HOME、独立 CODEX_HOME 和新 session。只读输入包含八题的题面、参考图、资源、每次尝试的 Actor 原始流与原生会话、工具返回、产物、Schema 和验证工具使用说明。开发者会话及此前设计的 H 不作为输入。模型回答、工具逻辑和能力数量由该次 Proposer 决定。 [Bootstrap Prompt](proposer/bootstrap_prompt.md) · [输入接口](proposer/inputs.md)
+Proposer 使用独立容器、空的 HOME、独立 CODEX_HOME 和新 session。只读输入包含八题的题面、参考图、资源、每次尝试的 Actor 原始流与原生会话、工具返回、产物与 Schema。开发者会话及此前设计的 H 不作为输入。模型回答、工具逻辑和能力数量由该次 Proposer 决定。 [Bootstrap Prompt](proposer/bootstrap_prompt.md) · [Evolution Prompt](proposer/evolution_prompt.md)
 
 Proposer 可通过 `bootstrap-validate` 将自己编写的 fixture 送入新的 Actor 验证容器，复用单题 preflight 后执行。实际测试覆盖哪些入口和样例，请结合该次报告及 `validation/` 下的日志判断。费用仅在 API 返回时记录。
 
@@ -156,6 +160,8 @@ Proposer 可通过 `bootstrap-validate` 将自己编写的 fixture 送入新的 
 | 新 H0、报告与验证记录 | `bootstrap/run/workspace/{H0/,bootstrap_report.md}`、`bootstrap/run/validation/` |
 | Evolution 输入与索引 | `evolution/round-NN/{sources.json,inputs/new_experience/index.json,inputs/memory/index.json}` |
 | Evolution 启动及归档 | `evolution/round-NN/run/{config.json,launch.json,evolution_prompt.md,trajectory.jsonl,run-result.json,workspace/H/,workspace/evolution_report.md,validation/}` |
+| WebUniverse 批次评测 | `round-NN/evaluation-<profile>/{summary.json,scores.csv}` |
+| 同批次对比实验 | `comparisons/NAME/round-NN/`，含独立快照、推理、评测和审阅产物 |
 | 官方数据推理与评测 | `vision2web-l1/results/`、`vision2web-l1/evaluation-<profile>/` |
 
 每个 HTML 可单独拷到本机打开，包含题面、参考图、轨迹、产物和可下载的逐题 ZIP。审阅截图在独立容器中运行交付的 `start.sh` 并访问 localhost，视口为 1920×1080、1024×768 和 375×812。页面分别标明重新部署的截图、静态预览和 Actor 自制截图。外部网络报告把工具参数中的 URL、DNS 查询和观察到的连接分开记录，HTTPS 流量通常只能确认目标，不能据此恢复完整浏览路径。

@@ -86,23 +86,8 @@ class ClaudeCodeAdapter(BaseAdapter):
             stream_path = capture / 'actor-stream.jsonl'
             stderr_path = capture / 'actor-stderr.log'
             with stream_path.open('wb') as stream, stderr_path.open('wb') as errors:
-                # Record the attempt start for scheduler retry accounting.
                 actor_started = time.monotonic()
-                start_timestamp = time.time()
                 deadline = actor_started + self.timeout if self.timeout else None
-                clock = {
-                    'start_timestamp': start_timestamp,
-                    'deadline_timestamp': start_timestamp + self.timeout if self.timeout else None,
-                    'time_budget_seconds': self.timeout or None,
-                }
-                # Publish before spawning, outside the writable workspace. A killed
-                # worker may never reach the elapsed-time write in finally.
-                pending_clock = capture / 'actor-clock.json.tmp'
-                with pending_clock.open('w') as out:
-                    json.dump({**clock, 'start_monotonic': actor_started}, out)
-                    out.flush()
-                    os.fsync(out.fileno())
-                pending_clock.replace(capture / 'actor-clock.json')
                 proc = await asyncio.create_subprocess_exec(
                     *cmd, stdout=stream, stderr=errors,
                 )

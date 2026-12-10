@@ -147,8 +147,8 @@ async def evaluate(output, source, projects, state, engine, relative, retry_erro
                     workspace.rename(archive)
                 shutil.copytree(source/relative/project.name, workspace, symlinks=True)
                 # Treat pre-existing generated evaluator files as model output, never as scores.
-                for relative in ('evaluation_result.json', 'test_results'):
-                    p = workspace/relative
+                for name in ('evaluation_result.json', 'test_results'):
+                    p = workspace/name
                     if p.is_symlink() or p.is_file(): p.unlink()
                     elif p.is_dir(): shutil.rmtree(p)
                 await engine.evaluate_single_project(

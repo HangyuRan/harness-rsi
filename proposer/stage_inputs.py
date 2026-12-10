@@ -244,7 +244,6 @@ def stage(report, source, output, datasets=None, *, review=None, experience_only
             shutil.copyfile(report, data / 'round1-run-record.json')
             for schema in ('contract.schema.json', 'hooks.schema.json'):
                 shutil.copyfile(HERE.parent / 'harness' / schema, data / schema)
-            shutil.copyfile(HERE / 'inputs.md', data / 'README.md')
         (data / 'index.json').write_text(json.dumps(index, indent=2) + '\n')
         data.rename(output)
 

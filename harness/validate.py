@@ -208,7 +208,7 @@ def successful_scripts(log):
     return scripts
 
 
-def clocked_fixture(start, argv, budget, log):
+def run_fixture(start, argv, budget, log):
     return subprocess.run([*start, *argv], stdout=log, stderr=subprocess.STDOUT, timeout=budget)
 
 
@@ -284,7 +284,7 @@ def validate(cli, config, h, output, fixture=None, script=None, inputs=None, nam
                        'H_VALIDATION_EXECUTIONS=/bootstrap/executions.jsonl']
                 if 'hooks' in sources:
                     env.append('H_VALIDATION_HOOKS=/workspace/.claude/hooks')
-                execution = clocked_fixture(start, [*env, *argv], config['time_budget_seconds'], log)
+                execution = run_fixture(start, [*env, *argv], config['time_budget_seconds'], log)
             status.update(execution_exit_code=execution.returncode,
                           status='passed' if execution.returncode == 0 else 'execution_failed')
         else:

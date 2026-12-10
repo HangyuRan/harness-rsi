@@ -1,6 +1,6 @@
 """Exercise the orchestration boundary without submitting jobs or contacting a model."""
 from argparse import Namespace
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 import os
@@ -58,6 +58,55 @@ class ControllerTests(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 pipeline.execute(self.e,Namespace(action='sequence'))
             proposer.assert_not_called()
+
+    def test_evaluate_and_tagged_batch_previews(self):
+        formal = self.e.root/'round-01'
+        tagged = self.e.root/'comparisons/h1/round-01'
+        vision = self.e.root/'vision2web-l1'
+        for args, stage, command in [
+                (['evaluate'], vision, 'evaluate.sh'),
+                (['evaluate', '--vision2web'], vision, 'evaluate.sh'),
+                (['evaluate', '--batch', '1'], formal, 'evaluate.sh'),
+                (['evaluate', '--batch', '3'], self.e.root/'round-03', 'evaluate.sh'),
+                (['round', '--batch', '1', '--h', '/tmp/H', '--tag', 'h1'], tagged, 'submit.sh'),
+                (['evaluate', '--batch', '1', '--tag', 'h1'], tagged, 'evaluate.sh'),
+                (['review', '--batch', '1', '--tag', 'h1'], tagged, 'review.export')]:
+            with self.subTest(args=args):
+                opts = pipeline.cli().parse_args(['--site', str(self.site), '--dry-run', *args])
+                e = pipeline.Experiment(opts)
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    pipeline.execute(e, opts)
+                preview = out.getvalue()
+                self.assertIn(command, preview)
+                if command == 'evaluate.sh':
+                    self.assertIn(f'--input {stage}/results --output {stage}/evaluation-official --tasks {stage}/tasks.txt --run', preview)
+                else:
+                    self.assertIn(str(stage), preview)
+                if stage == tagged:
+                    self.assertNotIn(str(formal), preview)
+        self.assertFalse(self.e.root.exists())
+
+    def test_tagged_round_lock_and_snapshots_are_local(self):
+        opts = pipeline.cli().parse_args(['--site', str(self.site), 'round', '--batch', '1', '--tag', 'h0'])
+        e = pipeline.Experiment(opts)
+        stage = e.root/'comparisons/h0/round-01'
+        with pipeline.stage_lock(e.root), pipeline.stage_lock(e.stage_directory(opts)), patch.object(e, 'actor'):
+            pipeline.execute(e, opts)
+        self.assertEqual({p.name for p in e.root.iterdir()}, {'controller.lock', 'comparisons'})
+        for name in ('controller.lock', 'source-revision.txt', 'experiment.json', 'site.json', 'evolution-order.txt'):
+            self.assertTrue((stage/name).is_file(), name)
+
+    def test_batch_selection_and_tag_validation(self):
+        parser = pipeline.cli()
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            parser.parse_args(['evaluate', '--batch', '1', '--vision2web'])
+        for args in (['evaluate'], ['evaluate', '--vision2web'], ['review', '--vision2web']):
+            with self.assertRaisesRegex(ValueError, '--batch'):
+                pipeline.Experiment(parser.parse_args([*args, '--tag', 'h1']))
+        for tag in ('', '.', '..', '../h1', '/tmp/H', 'a/b'):
+            with self.assertRaisesRegex(ValueError, '--tag'):
+                pipeline.Experiment(parser.parse_args(['round', '--batch', '1', '--tag', tag]))
 
     def test_evolution_dry_run_selects_one_cpu_stage(self):
         self.e.preview = True

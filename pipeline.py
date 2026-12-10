@@ -76,7 +76,12 @@ def stage_lock(directory):
 
 class Experiment:
     def __init__(self, options):
-        self.options = options
+        self.tag = getattr(options, 'tag', None)
+        if self.tag is not None:
+            if options.batch is None:
+                raise ValueError('--tag requires --batch')
+            if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', self.tag):
+                raise ValueError('--tag must be a safe directory name')
         self.preview = options.dry_run
         config = options.config.resolve()
         self.original_config, self.config, self.amendment = load_protocol(config)
@@ -103,7 +108,16 @@ class Experiment:
         return batch_ids(self.order, self.web['batch_sizes'], n)
 
     def storage(self, batch):
-        return self.root / ('vision2web-l1' if batch is None else f'round-{batch:02}')
+        if batch is None:
+            return self.root / 'vision2web-l1'
+        root = self.root / 'comparisons' / self.tag if self.tag else self.root
+        return root / f'round-{batch:02}'
+
+    def judge_profile(self, profile):
+        profile = profile or self.judges['default_profile']
+        if profile not in self.judges['profiles']:
+            raise ValueError(f'Unknown evaluation profile: {profile}')
+        return profile
 
     def evolution_dir(self, number):
         if not 2 <= number <= len(self.web['batch_sizes']):
@@ -113,9 +127,11 @@ class Experiment:
     def stage_directory(self, options):
         if options.action == 'evolve':
             return self.evolution_dir(options.round)
-        if options.action in ('round', 'prepare', 'review') and options.batch is not None:
+        if options.action in ('round', 'prepare', 'review', 'evaluate') and options.batch is not None:
             self.batch(options.batch)
-            if options.batch >= 3:
+            if options.action == 'evaluate' and not self.tag:
+                return self.storage(options.batch) / f'evaluation-{self.judge_profile(options.profile)}'
+            if self.tag or options.batch >= 3:
                 return self.storage(options.batch)
         return self.root
 
@@ -192,13 +208,15 @@ class Experiment:
             if version.startswith('$Format'):
                 version = 'unversioned source copy'
             freeze((stage or self.root)/'source-revision.txt', version+'\n')
-            freeze(self.root/'experiment.json', json_text(self.original_config))
-            freeze(self.root/'site.json', json_text(self.site))
-            freeze(self.root/'evolution-order.txt', '\n'.join(self.order)+'\n')
+            root = stage if self.tag else self.root
+            freeze(root/'experiment.json', json_text(self.config if self.tag else self.original_config))
+            freeze(root/'site.json', json_text(self.site))
+            freeze(root/'evolution-order.txt', '\n'.join(self.order)+'\n')
             if self.amendment and number is not None and number >= self.amendment['effective_from_round']:
                 first = self.amendment['effective_from_round']
-                freeze(self.root/'amendments'/f'round-{first:02}.json', json_text(self.amendment))
-                freeze(stage/'experiment.json', json_text(self.config))
+                freeze(root/'amendments'/f'round-{first:02}.json', json_text(self.amendment))
+                if stage != root:
+                    freeze(stage/'experiment.json', json_text(self.config))
 
     def invocation(self, directory, command, extra_env=None, private=''):
         command = [str(c) for c in command]
@@ -389,9 +407,9 @@ class Experiment:
         if not self.preview and not prepare_only and not verified_library(run, mode='evolution'):
             raise RuntimeError(f'Evolution did not produce a validated H: {run}')
 
-    def evaluate(self, profile, check):
-        base = self.storage(None)
-        site = self.site_file(None,self.h(None),profile)
+    def evaluate(self, batch, profile, check):
+        base = self.storage(batch)
+        site = self.site_file(batch, self.h(None) if batch is None else None, profile)
         if not self.preview and not check:
             out = base/f'evaluation-{profile}'
             freeze(out/'judge-profile.json',json_text(self.judges['profiles'][profile]))
@@ -474,15 +492,17 @@ def cli():
     evolve.add_argument('--round', type=int, required=True, help='Latest experience round')
     evolve.add_argument('--prepare-only', action='store_true', help='Prepare inputs and workspace for review')
     evolve.add_argument('--dry-run', action='store_true', default=argparse.SUPPRESS, help='Preview without writing files')
-    evaluate = commands.add_parser('evaluate', help='Evaluate the configured Vision2Web results')
+    evaluate = commands.add_parser('evaluate', help='Evaluate Vision2Web results (default) or a WebUniverse batch')
     evaluate.add_argument('--profile', help='Judge profile from config')
     evaluate.add_argument('--check', action='store_true', help='Inspect inputs without launching the judge')
     review = commands.add_parser('review', help='Create one standalone HTML review per task')
-    for sub in (prepare,review):
-        selection = sub.add_mutually_exclusive_group(required=True)
+    for sub in (prepare,review,evaluate):
+        selection = sub.add_mutually_exclusive_group(required=sub is not evaluate)
         selection.add_argument('--batch',type=int)
         selection.add_argument('--vision2web', action='store_true')
     review.add_argument('--skip-capture', action='store_true')
+    for sub in (run,evaluate,review):
+        sub.add_argument('--tag', help='Comparison directory name for a WebUniverse batch')
     for sub in (run,vision,review):
         mode = sub.add_mutually_exclusive_group()
         mode.add_argument('--h', type=Path)
@@ -513,10 +533,7 @@ def execute(e, options):
     elif action == 'evolve':
         e.evolve(options.round, options.prepare_only)
     elif action == 'evaluate':
-        profile = options.profile or e.judges['default_profile']
-        if profile not in e.judges['profiles']:
-            raise ValueError(f'Unknown evaluation profile: {profile}')
-        e.evaluate(profile,options.check)
+        e.evaluate(options.batch, e.judge_profile(options.profile), options.check)
     elif action == 'review':
         e.review(options.batch,options.h,not options.skip_capture,options.no_h)
     elif action == 'validate-h':

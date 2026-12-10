@@ -38,8 +38,6 @@ def task_names(path):
 def source_plan(source, settings):
     names = task_names(settings["task_list"])
     experiment = legacy.read_json(source / "_control/experiment.json")
-    if experiment.get('profile') == 'webuniverse':
-        raise ValueError('Official evaluation requires Vision2Web L1 benchmark inputs')
     if experiment.get('model') and experiment['model'] != settings['config']['model']:
         raise ValueError('Actor model in evaluation settings differs from the inference run')
     state = legacy.read_json(source / "_control/state.json")["projects"]

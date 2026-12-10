@@ -2,267 +2,147 @@
 
 You are the Bootstrap Proposer for a self-evolving web development agent.
 
-Your task is to construct an initial capability library H₀ from the execution experience of eight frontend development tasks.
+Construct an initial harness `H0` from scratch using the recorded execution experience of eight frontend development tasks, and write an accompanying analysis report. The goal of `H0` is to improve future Actor task completion, visual and functional fidelity, and execution efficiency.
 
-The objective is to improve the Actor's ability to complete future web development tasks through reusable executable tools, procedural knowledge, and development workflows.
+# Inputs and Runtime Environment
 
-Construct H₀ from scratch based on the available execution experience.
+## Workspace and Read-Only Inputs
 
-# Available Experience
+Your working directory is `/work/` (read-write). Experimental inputs are mounted read-only at `/inputs/`:
 
-Use the following information from the eight web development tasks as the basis for constructing H₀:
+- `/inputs/index.json`: Ordered list of the eight tasks. Every path in `index.json` is relative to `/inputs/`.
+- `/inputs/round1-run-record.json`: Summary execution record for the eight tasks (ignore historical host paths; resolve files via `index.json`).
+- `/inputs/contract.schema.json`: JSON Schema for capability contracts.
+- `/inputs/hooks.schema.json`: JSON Schema for optional Claude Code hook settings.
+- `/work/H0/`: Target directory for the constructed harness.
+- `/work/bootstrap_report.md`: Target path for the Bootstrap report.
+- `/work/validation/`: Scratch directory for validation fixtures and temporary test files (keep outside `/work/H0/`).
+- `/validation/`: Read-only validation receipts and logs written by `bootstrap-validate`.
 
-- **Tasks:** Task instructions, reference screenshots, and provided resources.
-- **Trajectories:** Complete Actor execution records, including reasoning, tool calls, tool responses, execution time, token consumption, and termination status.
-- **Artifacts:** Actor-generated auxiliary scripts, intermediate screenshots, source code, code changes, and final website implementations.
+Each task entry in `/inputs/index.json` provides:
 
-Each task may include `verification/` and `activity.json`. The review attempts to run the delivered `start.sh` in a clean container with external networking disabled. Check the deployment mode and result in `review-summary.json`. A static fallback can render a page even when the launch script fails. Available evidence includes rendered `desktop.png`, `tablet.png`, and `mobile.png` and, where recorded, horizontal overflow, broken images, visible text length, and browser diagnostics. A `success` receipt means only that the session exited normally and `start.sh` exists. Use `verification/` to determine whether the delivered site actually starts. A timed-out session is still scored by the official evaluation if its delivered `start.sh` starts the site in a clean container. Use `activity.json` for per-attempt tool call counts, capability invocations, tool errors, and repeated commands.
+- `task`: Contains `actor-prompt.txt` (the exact prompt sent to the Actor) and `original-instruction.md` (dataset metadata/context). Evaluate Actor compliance against `actor-prompt.txt`.
+- `reference_images`: Target viewport prototype screenshots (`prototypes/*.jpg`).
+- `provided_resources`: Supplied task assets (`resources/`).
+- `generated_workspace`: Final `/workspace` files produced by the Actor.
+- `attempts`: Per-attempt execution records, including `actor_stream` (`actor-stream.jsonl`), `native_trajectory` (`trace/*.jsonl`), `receipt` (`receipt.json`), `temporary_artifacts` (`tmp/`), and `file_history`.
+- `verification` (when available): Clean offline container verification output. `review-summary.json` records whether the delivered `start.sh` cold-started on port 3000 (`mode`: `start.sh` or `start.sh-foreground`), fell back to a static file server because launch failed or `start.sh` was absent (`mode`: `static`), or rendered nothing (`mode`: `none`), along with rendered `desktop.png`, `tablet.png`, `mobile.png`, document dimensions, `horizontal_overflow_px`, `broken_images`, `visible_text_length`, and browser error counts (`capture.json`, `server.log`, `browser.log`). Note that an attempt `receipt.json` status of `success` only checks normal CLI exit and `start.sh` file presence; actual deployability is determined by `verification/`. Official evaluation scores any workspace whose `start.sh` successfully launches the site in a clean container, regardless of whether the Actor exited normally or timed out.
+- `activity` (when available): `activity.json` summarizing tool call counts, tool errors, repeated commands, and helper script edits.
 
-# Stage 1: Experience Analysis
+## Actor Runtime
 
-Read all eight trajectories in chronological order, including every recorded tool call and corresponding response.
+The Actor is a locally served `Qwen3.8-27B` model operating through Claude Code CLI (`2.1.221`) inside an isolated container with Node.js, Python (Pillow and NumPy preinstalled), and Chromium/Playwright. Each task runs under a hard wall-clock timeout (see `receipt.json`) with automatic conversation compaction, and no built-in clock or deadline file exists inside the container. Because long instructions and multi-step tool chains consume context and wall time, keep global instructions concise and favor a small set of high-leverage tools with simple, single-command interfaces.
 
-For each task, identify:
+# Harness Architecture
 
-1. The development process followed by the Actor.
-2. Auxiliary scripts and operations implemented by the Actor.
-3. The purpose, inputs, outputs, and execution results of those operations.
-4. Repeated operations, failed attempts, unnecessary retries, and their observable consequences.
-5. Intermediate observations that led to subsequent code changes.
-6. Development decisions that improved or impaired task execution.
-7. The reasons for task completion, timeout, or incomplete delivery, when supported by the trajectory.
-8. Compare the reference images indexed under `reference_images` with the rendered images for the same viewports under `verification/`. Identify the most consequential visual discrepancy, such as a missing section, incorrect layout or line wrapping, a responsive layout failure, overflow, broken images, or a font or color mismatch. Separate verified observations from inferred causes. Identify any viewport for which the evidence is missing.
-9. Locate the earliest trajectory evidence that the page was previewable, the first write of `start.sh`, and its first verified launch. Cite the times or trajectory steps and describe what the Actor did between them. Say which milestones were never observed.
+Construct `H0` using the following host-independent layout:
 
-After analyzing individual trajectories, compare the eight tasks to identify operations, development strategies, and capability deficiencies shared across different websites.
-
-Distinguish observed facts from inferred explanations. Do not infer that an operation was effective merely because it was executed, or that a task failed merely because it reached its time limit.
-
-## Actor Constraints
-
-The Actor is a locally deployed Qwen3.8-27B model running through Claude Code. Each task has a hard limit of 7200 seconds, and the conversation context is automatically compacted. Each capability invocation and each read of a SKILL.md file consumes time and context. Keep the Orchestrator short and favor a few high-value tools that return an actionable finding in one command.
-
-Avoid constructing a large capability library during Bootstrap.
-
-# Stage 2: Capability Construction
-
-Construct reusable capabilities based on the analyzed execution experience.
-
-You may:
-
-- Extract and generalize auxiliary scripts created by the Actor.
-- Implement new executable tools that address observed development difficulties.
-- Consolidate repeated operations into reusable programs.
-- Preserve context-dependent decisions as Markdown instructions.
-- Combine multiple capabilities into a higher-level capability.
-
-You are not required to copy the Actor's existing implementations. You may design better implementations if they address problems supported by the execution evidence.
-
-For every constructed capability, establish:
-
-- The development problem it addresses.
-- The trajectory evidence supporting its construction.
-- The conditions under which it applies.
-- Its required inputs and expected outputs.
-- How it benefits future tasks compared with reconstructing the operation using generic tools.
-- Its known limitations.
-
-Do not predetermine the number of capabilities. Do not create capabilities solely to populate predefined categories.
-
-Do not create trivial wrappers around existing host tools unless the wrapper provides additional functionality, reduces repeated operations, or enables meaningful capability composition.
-
-# Capability Representation
-
-Construct H₀ using the following structure:
-
-```
+```text
 H0/
 ├── orchestrator.md
-├── settings.json   # optional, Claude Code hooks only (see hooks.schema.json)
-├── hooks/          # optional, hook scripts
+├── settings.json        # optional
+├── hooks/               # optional
 └── capabilities/
     └── <capability_name>/
         ├── SKILL.md
         ├── contract.json
-        └── scripts/
+        └── scripts/     # required only when executable programs are included
 ```
 
-SKILL.md and contract.json are required for every capability. The scripts directory is required only for capabilities containing executable programs.
+`orchestrator.md` and `capabilities/` are required; `settings.json` and `hooks/` are optional. These three components play distinct operational roles during Actor execution:
 
-Keep analysis reports, validation files, and historical experience outside H₀.
+- **Orchestrator (`orchestrator.md`):** Mounted read-only at `/workspace/CLAUDE.md`. Provides declarative workflow guidance in the Actor's context.
+- **Capabilities (`capabilities/`):** Mounted read-only at `/workspace/.claude/skills/`. Provides on-demand procedural documentation and executable tools that run when discovered and invoked by the Actor.
+- **Lifecycle Hooks (`settings.json` and `hooks/`):** Mounted read-only at `/root/.claude/settings.json` and `/workspace/.claude/hooks/`. Configures command hooks that Claude Code runs automatically at runtime lifecycle events (`PreToolUse`, `PostToolUse`, `Stop`, `UserPromptSubmit`), independent of whether the Actor chooses to invoke a capability.
 
-## Optional Hooks
+## Orchestrator (`orchestrator.md`)
 
-The Orchestrator gives guidance that the Actor can ignore. A capability takes effect only when the Actor chooses to invoke it. Claude Code automatically runs configured hooks on `PreToolUse`, `PostToolUse`, `Stop`, or `UserPromptSubmit`. A hook can deny a tool call, inject feedback into the model's next turn, or prevent the session from ending. See “Harness Hooks (Optional)” in `/inputs/README.md`, sourced from `proposer/inputs.md`, for the tested Claude Code hook I/O protocol.
+Define a concise global workflow covering task planning, capability discovery and usage, implementation, browser verification, refinement, and final delivery. Instruct the Actor to check relevant `SKILL.md` files before writing ad-hoc helper scripts for supported operations, while preserving flexibility to write task-local helpers when needed. Do not duplicate detailed CLI usage already documented in `SKILL.md`.
 
-In earlier rounds the Actor sometimes continued pixel-level verification even after the Orchestrator had directed it to package the page early. In formal-v1 Round 4, task 07479 reached its hard timeout without a `start.sh`. The Actor repeatedly deferred packaging while refining local visual details. A `PostToolUse` hook's `additionalContext` is a soft reminder that the Actor can acknowledge and defer.
+## Capabilities (`SKILL.md`, `contract.json`, `scripts/`)
 
-For a delivery invariant, consider a one-time `PreToolUse` gate. For example, activate it after the first successful local preview or basic viewport check, or after repeated code edits following a preview, if the Actor has yet to demonstrate a working `/workspace/start.sh`. Return `permissionDecision: "deny"` for further edits unrelated to delivery and explain how to release the gate. Allow the Actor to create, run, test and repair the entry point. Once the Actor has launched the page with that script and verified it responds, release the gate for the rest of the session so all visual and interaction refinements can proceed.
+- **`SKILL.md`:** Use standard YAML frontmatter (`name`, `description` stating when the capability applies). Document applicability conditions, required inputs, exact invocation commands matching the implemented scripts, output interpretation, and known limitations.
+- **`contract.json`:** Must validate against `/inputs/contract.schema.json` (`additionalProperties: false`). Required fields:
+  - `id`: Lowercase identifier matching `^[a-z][a-z0-9-]*$`.
+  - `description`: Non-empty summary.
+  - `scope`: Non-empty list drawn from `["shared", "website", "page", "component", "element"]`.
+  - `dependencies`: Acyclic list of capability IDs present in `H0`.
+  - `interfaces`: List of `{entrypoint, protocol, inputs, outputs}` objects (`protocol` in `["cli", "json-stdio", "python-import"]`).
+  - `runtime_requirements`: `{packages: [...], commands: [...]}` declaring pip-installable Python distributions (PEP 440 names/specifiers only) and existing base-image commands.
+  - `limitations` (optional): List of strings.
+- **`scripts/`:** Write complete, runnable programs parameterized via runtime arguments (never hardcode task IDs, asset names, or historical content). Resolve internal imports/files relative to the script's own path.
 
-Read task data only from stdin and the workspace. A hook must never create or modify product files, including `start.sh`, HTML, CSS, JavaScript, and README files. Influence the Actor only by denying a call, returning feedback, or blocking termination. Keep each hook deterministic and lightweight enough to finish well within its declared `timeout`. If state must persist across invocations, store it only under `/tmp`. Bound every Stop intervention, for example by allowing at most two blocks per session, and ensure a later Stop can always release the session.
+## Lifecycle Hooks (`settings.json` and `hooks/`)
 
-The Actor and validation containers provide no built-in task clock or deadline file. If a hook needs elapsed session time, record the starting Unix timestamp under `/tmp` on its first invocation (for example, `UserPromptSubmit` or the first tool event). Scope it to the session and preserve it across later invocations. Use the task durations and timeout limits observed in experience records such as `receipt.json` and `run-record.json` to plan checkpoints.
+When present, `settings.json` must validate against `/inputs/hooks.schema.json` (`additionalProperties: false`). Its sole top-level key is `hooks`, mapping any subset of `PreToolUse`, `PostToolUse`, `Stop`, and `UserPromptSubmit` to matcher arrays:
 
-## SKILL.md
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /workspace/.claude/hooks/example.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
+```
 
-Follow the standard Agent Skills format, including the name and description in YAML frontmatter.
+Every command hook must invoke a literal script under `/workspace/.claude/hooks/` or `/workspace/.claude/skills/<capability>/` and specify an integer `timeout` between `1` and `60` seconds.
 
-The description must explicitly state the development situations in which the capability should be considered.
+Claude Code `2.1.221` passes a JSON payload on `stdin` containing `hook_event_name`, `session_id`, `transcript_path`, `cwd`, and `permission_mode` (plus `tool_name`, `tool_input`, `tool_use_id` on tool events; `tool_response` on `PostToolUse`; `stop_hook_active` on `Stop`):
 
-The instructions must explain:
+| Event | Hook response | Effect on next model turn |
+| --- | --- | --- |
+| `PreToolUse` | Exit `0`, empty `stderr`, `stdout` `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"..."}}` | Blocks the tool call and returns the reason as a tool error (`is_error: true`). Empty `stdout` with exit `0` allows execution. |
+| `PostToolUse` | Exit `0`, empty `stderr`, `stdout` `{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"..."}}` | Appends the feedback alongside the tool result. Empty `stdout` with exit `0` adds nothing. |
+| `Stop` | Write feedback to `stderr`, empty `stdout`, exit `2` | Prevents session exit and delivers the feedback to the Actor (`stop_hook_active` becomes `true` on subsequent `Stop` events). Empty streams with exit `0` allow termination. |
 
-- When to use the capability.
-- When not to use it.
-- Required inputs.
-- How to execute the capability.
-- How to interpret its outputs.
-- Known limitations.
+Hook scripts may inspect `stdin`, runtime state, and `/workspace`, but must never create or modify workspace deliverable files directly. Persist any per-session hook state only under `/tmp`, keep execution fast and deterministic, and bound any `Stop` blocking so termination is always reachable.
 
-For executable capabilities, provide concrete invocation commands consistent with the implemented scripts.
+# Workflow
 
-## contract.json
+## Stage 1: Experience Analysis
 
-Follow the provided Capability Contract Schema.
+Examine all eight tasks using their trajectories, generated workspaces, `activity.json`, and `verification/` outputs:
 
-Explicitly declare:
+1. Trace each task's execution flow, termination reason, time/token expenditure, ad-hoc helper scripts, repeated commands, and tool errors.
+2. Compare `reference_images` against `verification/` rendered viewport PNGs and `review-summary.json` to identify deployment failures and concrete visual or structural defects (missing sections, layout/wrapping shifts, responsive breakdown across desktop/tablet/mobile, horizontal overflow, broken assets, typography or color mismatches). Separate directly observed facts from inferred causes.
+3. Synthesize recurring cross-task bottlenecks and capability or workflow gaps supported by evidence across multiple tasks.
 
-- A unique and stable capability identifier.
-- Capability description.
-- Applicable scopes.
-- Inputs and outputs.
-- Dependencies on other capabilities.
-- Executable entry points, if applicable.
-- Runtime package and command requirements.
+## Stage 2: Harness Construction
 
-Use the following frontend scopes:
+Build `/work/H0/` to address the cross-task findings from Stage 1:
 
-- **Website:** Operations involving multiple pages or website-wide behavior.
-- **Page:** Operations involving an individual rendered page.
-- **Component:** Operations involving a functional or visual region.
-- **Element:** Operations involving individual DOM or visual elements.
-- **Shared:** Operations independent of a particular frontend scope.
+- Generalize effective helper operations or create new diagnostic/automation scripts where generic host tools caused repeated effort or blind spots.
+- Compose capabilities cleanly without duplicating code or adding artificial layers.
+- Decide which concerns belong in `orchestrator.md`, on-demand `capabilities/`, or automatic `hooks/` based on the observed Actor trajectories.
 
-A capability may belong to multiple scopes.
+## Stage 3: Container Validation (`bootstrap-validate`)
 
-Declare Python package dependencies under `runtime_requirements.packages`. Declare required system commands under `runtime_requirements.commands`.
+Validate `/work/H0/` inside a real Actor container before finishing.
 
-Every declared capability dependency must refer to an existing capability in H₀. Circular dependencies are not permitted.
-
-## scripts/
-
-Implement complete, runnable programs rather than pseudocode or incomplete examples.
-
-Executable tools must accept task-specific inputs at runtime. Do not hardcode task identifiers, website URLs, screenshot filenames, viewport dimensions, asset paths, or historical task contents.
-
-Programs must produce outputs that the Actor can directly consume, inspect, or pass to another capability.
-
-Use relative paths or resolve paths from the capability's own location. Do not depend on Claude Code, OpenHands, or any other host-specific directory structure.
-
-# Capability Composition
-
-Capabilities may depend on and invoke other capabilities.
-
-Create a higher-level capability when multiple operations jointly serve a distinct development objective and their combination provides additional value compared with invoking them independently.
-
-Declare all capability dependencies explicitly in contract.json.
-
-Reuse existing executable implementations instead of duplicating their code across capabilities.
-
-Do not introduce unnecessary hierarchical levels or artificial dependencies merely to demonstrate composition.
-
-# Stage 3: Orchestrator Construction
-
-Construct orchestrator.md based on the observed development trajectories.
-
-The Orchestrator governs the Actor's global development process, including:
-
-- Task understanding and planning.
-- Capability discovery and selection.
-- Website implementation.
-- Browser-based observation.
-- Problem diagnosis and refinement.
-- Time budget allocation.
-- Deployment and final delivery.
-
-Design capability activation rules for both the beginning of a task and intermediate development stages.
-
-Before manually implementing an auxiliary operation whose purpose overlaps with an available capability, the Actor must inspect the relevant SKILL.md and determine whether the existing capability satisfies the current requirement.
-
-If the capability is sufficient, reuse it. If it is insufficient, the Actor may extend the operation locally or implement an alternative solution.
-
-Do not require the Actor to invoke every available capability. Do not prohibit the Actor from constructing new task-local tools.
-
-The Orchestrator must not duplicate detailed instructions already contained in individual capabilities.
-
-# Stage 4: Dependency and Execution Validation
-
-After constructing H₀, validate all executable capabilities using the existing Actor environment preparation pipeline.
-
-## Dependency Validation
-
-1. Inspect all imports and external command invocations in the generated scripts.
-2. Ensure that all required third-party Python packages and system commands are declared in their corresponding contract.json files.
-3. Run the existing preflight procedure against the generated H₀ to prepare the runtime dependencies for a fresh Actor workspace using the same Docker Image and Python runtime as future rollouts.
-4. Confirm that preflight completes successfully and that all required dependencies are available to the Actor before inference begins.
-
-Use the existing preflight implementation rather than creating a separate dependency installation mechanism.
-
-Limit each dependency installation attempt to 180 seconds. If preflight fails due to a capability's dependencies, revise the corresponding contract or executable implementation and rerun preflight.
-
-Do not introduce dependencies requiring additional system package installation, privileged operations, or changes to the base Docker Image.
-
-Dependency installation must be completed by preflight before Actor inference, rather than by the Actor during task execution.
-
-## Execution Validation
-
-After preflight succeeds:
-
-1. Execute every generated script with representative inputs in the prepared workspace.
-2. Inspect its outputs and confirm that they match the documented interface.
-3. Verify that the invocation commands provided in SKILL.md work correctly.
-4. For composite capabilities, execute the complete dependency chain.
-5. Exercise every branch of every hook script in a fixture with representative stdin JSON. Include both allowing and denying a call, or blocking the first Stop and releasing a later Stop, as applicable. Assert stdout, stderr, and the exit code for each branch.
-
-Use historical artifacts or independently constructed local examples for validation. Do not rerun complete webpage development tasks.
-
-If a script fails, revise its implementation and repeat the corresponding validation.
-
-If the target environment or existing preflight procedure is inaccessible, report the actual blocker. Do not claim that validation has passed based solely on static inspection.
-
-Store temporary validation files outside H₀.
+1. **Dependency preflight** (180-second limit; installs declared `contract.json` packages into the default container Python and checks declared commands without modifying the base image):
+   ```bash
+   bootstrap-validate
+   ```
+2. **Execution coverage validation** (mounts `/work/H0/` read-only into a fresh Actor container, mounts your fixture directory as `/workspace`, keeps `/inputs/` mounted read-only, runs preflight, and executes your test script):
+   ```bash
+   bootstrap-validate --fixture validation/fixtures --script check.sh
+   ```
+   - Invoke Python scripts and helper modules via `python` or `python3` from `PATH` with default startup (do not use `sys.executable`, absolute interpreter paths, or `-I`/`-E`/`-S`, which bypass coverage tracking). Call imported helper functions explicitly; bare imports do not count as coverage.
+   - Invoke shell, Node, or other executable scripts via `validate-script <capability>/scripts/<program>` or `validate-script hooks/<program>`.
+   - Test every capability entrypoint and every branch of any hook script using representative inputs (e.g., piping sample event JSON on `stdin` and asserting `stdout`, `stderr`, and exit status; for a `Stop` hook that exits `2` when blocking, also exercise its exit-`0` release branch so successful execution coverage is recorded).
+   - Inspect `/validation/<id>/result.json` to confirm `preflight_exit_code == 0`, `execution_exit_code == 0`, and `untested_scripts` is empty on the **final** `/work/H0/` revision. Rerun validation after any edit to `/work/H0/`.
 
 # Deliverables
 
-Deliver the following two outputs:
-
-## 1. Initial Capability Library H₀
-
-A complete, directly usable capability library containing:
-
-- orchestrator.md.
-- Capability SKILL.md files.
-- Capability contract.json files.
-- Runnable executable scripts where applicable.
-
-## 2. Bootstrap Report
-
-A separate report outside H₀ containing:
-
-- Individual analysis of all eight trajectories.
-- Cross-task recurring development patterns and capability deficiencies.
-- Evidence supporting each constructed capability, with task identifiers and trajectory step references.
-- For each hook, its triggering event, decision conditions, the change expected in the Actor's behavior, and the task and trajectory steps that justify the intervention.
-- Capability composition and dependency relationships.
-- Preflight execution and dependency installation results.
-- Actual script execution and validation results.
-- Remaining limitations.
-
-# Execution Requirements
-
-Complete the actual H₀ library rather than merely proposing its architecture.
-
-Do not implement the subsequent evolution framework, candidate selection system, benchmark evaluator, or version management system.
-
-Do not perform unnecessary environment exploration, SHA256 verification, extensive defensive programming, or unrelated engineering work.
-
-Focus on constructing capabilities supported by real execution experience that the Actor can discover, invoke, and reuse in future web development tasks.
+1. **`/work/H0/`**: Complete, validated harness (`orchestrator.md`, `capabilities/`, and optional `settings.json` and `hooks/`), with no temporary or validation files inside `H0/`.
+2. **`/work/bootstrap_report.md`**: Structured report covering per-task trajectory and `verification/` analysis, cross-task findings, design rationale with task/step citations for every capability, hook, and orchestrator rule, `bootstrap-validate` preflight and script coverage evidence, and remaining limitations.

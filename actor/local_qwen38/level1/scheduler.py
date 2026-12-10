@@ -47,7 +47,7 @@ def preflight_duration(path):
     return None
 
 
-def account_actor_time(attempt, directory, receipt, limit, monotonic_end=None):
+def account_actor_time(attempt, directory, receipt, limit):
     try:
         measured = seconds((directory / 'actor-seconds.txt').read_text())
     except OSError:
@@ -59,21 +59,9 @@ def account_actor_time(attempt, directory, receipt, limit, monotonic_end=None):
         if reported:
             return reported, 'reported'
 
-    # Only the host writes this marker. The Actor can modify its workspace clock.
-    path = directory / 'actor-clock.json'
-    if path.exists():
-        clock = read_receipt(path)
-        if monotonic_end is None:  # Supervisor resumed, possibly on another node.
-            end, start = time.time(), seconds(clock.get('start_timestamp'))
-        else:
-            end, start = monotonic_end, seconds(clock.get('start_monotonic'))
-        if start is not None and end > start:
-            return min(limit, end - start), 'host_clock_upper_bound'
-        return limit, 'unreadable_host_clock'
-
-    # Legacy adapters opened the host stream before starting the Actor. Without
-    # a start timestamp the worker lifetime bounds its unmeasured Actor time.
-    if 'timeout_seconds' not in attempt and (directory / 'actor-stream.jsonl').exists():
+    # An opened stream marks the start of an Actor invocation. If the worker
+    # was interrupted before reporting its duration, bound it by worker time.
+    if (directory / 'actor-stream.jsonl').exists():
         elapsed = seconds(attempt.get('elapsed_seconds'))
         preflight_log = directory / 'dependency-preflight.log'
         preflight = seconds(receipt.get('dependency_seconds'))
@@ -247,10 +235,9 @@ class Scheduler:
                 status = 'infra_error'
                 result['error'] = 'Incomplete saved Actor artifacts: ' + ', '.join(str(p) for p in evidence if not p.is_file())
         r['status'] = status
-        end = self.clock()
         attempt = r['attempts'][-1]
-        attempt['elapsed_seconds'] = end - a['started']
-        used, source = account_actor_time(attempt, directory, result, a['timeout'], end)
+        attempt['elapsed_seconds'] = self.clock() - a['started']
+        used, source = account_actor_time(attempt, directory, result, a['timeout'])
         attempt.update(status=status, actor_seconds=used, actor_seconds_source=source,
                        reason=a['reason'] or result.get('error'),
                        upstream_status=result.get('status'),
